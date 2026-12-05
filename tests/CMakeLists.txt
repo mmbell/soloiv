@@ -14,6 +14,8 @@
 add_library(soloiv_test_support STATIC
     test_app_runner.c
     widget_walker.c
+    edit_cmd_helpers.c
+    nc_oracle.c
 )
 
 target_include_directories(soloiv_test_support PUBLIC
@@ -303,6 +305,37 @@ if(SOLOIV_IO_BACKEND STREQUAL "radx")
     target_include_directories(test_remove_ring_last_gate PRIVATE ${CMAKE_SOURCE_DIR}/translate)
     set_tests_properties(test_remove_ring_last_gate PROPERTIES
         WORKING_DIRECTORY ${FIXTURES}/airborne/cf2)
+
+    # Issue #25: the Radx read path must fill airborne georeference fields
+    # (AGL, winds, change rates), beam widths and correction factors, and
+    # map Radx's -9999 missing value to soloii's -999.
+    soloiv_add_test(test_radx_airborne_georef)
+    set_tests_properties(test_radx_airborne_georef PROPERTIES
+        WORKING_DIRECTORY ${FIXTURES})
+
+    # Issue #25: remove-surface on a downward airborne ray removes from the
+    # ground-intersection gate (using the file's AGL and beam width), not from
+    # gate 0; an upward ray is left alone.
+    soloiv_add_test(test_remove_surface_airborne)
+    set_tests_properties(test_remove_surface_airborne PROPERTIES
+        WORKING_DIRECTORY ${FIXTURES})
+
+    # Issue #25: one-time settings ("a-speckle is 5", ...) must take effect
+    # whether typed in full or as an unambiguous abbreviation.
+    soloiv_add_test(test_one_time_settings)
+    set_tests_properties(test_one_time_settings PROPERTIES
+        WORKING_DIRECTORY ${FIXTURES})
+
+    # Issue #25: command-box validation. A per-ray command in the one-time
+    # box is rejected; an empty for-each-ray box still applies one-time
+    # settings. (cwd is irrelevant: the test makes a private fixture copy.)
+    soloiv_add_test(test_cmd_box_validation)
+
+    # Issue #25: keywords with no command template (omit-source-file-info,
+    # radar-names, version, ...) must not crash the interpreter.
+    soloiv_add_test(test_cmd_no_template)
+    set_tests_properties(test_cmd_no_template PROPERTIES
+        WORKING_DIRECTORY ${FIXTURES})
 
     # An Examine edit must survive Apply Edits. The commit rewrote the sweep
     # file in place but the refresh re-read it through the stale rio cache,
