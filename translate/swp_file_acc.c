@@ -1196,6 +1196,11 @@ int ddswp_new_sweep_v3(struct unique_sweepfile_info_v3 *usi)
 	dgi->source_fmt = CFRADIAL_FMT;        /* rio-managed (CfRadial or DORADE) */
     else if (dgi->source_fmt == CFRADIAL_FMT)
 	dgi->source_fmt = DORADE_FMT;
+    /* An edit of a multi-sweep volume works on the sweep the frame shows
+     * (se_set_edit_target); any other file starts at its first sweep. */
+    dgi->rio_req_sweep =
+      (dis->editing && *usi->edit_file &&
+       strcmp(usi->filename, usi->edit_file) == 0) ? usi->edit_sweep : 0;
 #endif
     nn = dd_absorb_header_info(dgi);
     usi->num_rays = dgi->source_num_rays;
