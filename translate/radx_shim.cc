@@ -350,6 +350,16 @@ int rio_vol_radar(RioVolH vh, RioRadar *out)
 
 /* ---- Ray info ------------------------------------------------------------ */
 
+/* Radx fills an absent altitude variable with missingMetaDouble (-9999) in
+ * metres and then scales it to km, so it arrives as -9.999: map that back to
+ * the plain missing value the C side tests for (no real altitude is 10 km
+ * below the surface). */
+static double rio_km_meta(double km)
+{
+  return km <= Radx::missingMetaDouble / 1000.0 + 1e-6
+    ? Radx::missingMetaDouble : km;
+}
+
 int rio_vol_ray(RioVolH vh, int rayIdx, RioRay *out)
 {
   if (!vh || !out) return -1;
@@ -373,7 +383,7 @@ int rio_vol_ray(RioVolH vh, int rayIdx, RioRay *out)
       out->has_georef   = 1;
       out->georef_lat   = g->getLatitude();
       out->georef_lon   = g->getLongitude();
-      out->georef_alt_km= g->getAltitudeKmMsl();
+      out->georef_alt_km= rio_km_meta(g->getAltitudeKmMsl());
       out->heading      = g->getHeading();
       out->roll         = g->getRoll();
       out->pitch        = g->getPitch();
@@ -383,7 +393,7 @@ int rio_vol_ray(RioVolH vh, int rayIdx, RioRay *out)
       out->ew_velocity  = g->getEwVelocity();
       out->ns_velocity  = g->getNsVelocity();
       out->vert_velocity= g->getVertVelocity();
-      out->altitude_agl_km = g->getAltitudeKmAgl();
+      out->altitude_agl_km = rio_km_meta(g->getAltitudeKmAgl());
       out->ew_wind      = g->getEwWind();
       out->ns_wind      = g->getNsWind();
       out->vert_wind    = g->getVertWind();

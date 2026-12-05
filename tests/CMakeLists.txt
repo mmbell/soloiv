@@ -305,6 +305,10 @@ if(SOLOIV_IO_BACKEND STREQUAL "radx")
     set_tests_properties(test_remove_surface_airborne PROPERTIES
         WORKING_DIRECTORY ${FIXTURES})
 
+    # Issue #25: with no AGL in the file, remove-surface falls back to the MSL
+    # altitude and tells the user so, once.
+    soloiv_add_test(test_remove_surface_no_agl)
+
     # Issue #25: one-time settings ("a-speckle is 5", ...) must take effect
     # whether typed in full or as an unambiguous abbreviation.
     soloiv_add_test(test_one_time_settings)
