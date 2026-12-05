@@ -186,7 +186,8 @@ int     rio_vol_cfac(RioVolH vh, int rayIdx, RioCfac *out);
 /* Overwrite (create != 0: or add) field `name` on ray rayIdx from scaled
  * int16 gates q (q = phys * parm_scale + parm_bias, `bad` = deleted). The
  * field keeps its native type/scale; a gate whose original re-quantizes to
- * q[i] keeps its original stored value. 0 ok, 1 absent and !create, -1 err. */
+ * q[i] keeps its original stored value; gates at or past ngates are left
+ * as they are. 0 ok, 1 absent and !create, -1 err. */
 int  rio_vol_put_ray_field_si16(RioVolH vh, int rayIdx, const char *name,
                                 const char *units, int ngates,
                                 double parm_scale, double parm_bias,

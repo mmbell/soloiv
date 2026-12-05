@@ -403,4 +403,15 @@ if(SOLOIV_IO_BACKEND STREQUAL "radx")
     target_include_directories(test_radx_write_new_field PRIVATE ${CMAKE_SOURCE_DIR}/translate)
     set_tests_properties(test_radx_write_new_field PROPERTIES
         WORKING_DIRECTORY ${FIXTURES})
+
+    # Edge cases of the read-modify-write path, on synthetic files built
+    # with libRadx (radx_fixture_maker.cc). One case per variant; the
+    # default case is "gates".
+    target_sources(soloiv_test_support PRIVATE radx_fixture_maker.cc)
+    set_source_files_properties(radx_fixture_maker.cc PROPERTIES
+        COMPILE_OPTIONS "-std=c++17")
+    soloiv_add_test(test_radx_write_edges)
+    target_include_directories(test_radx_write_edges PRIVATE ${CMAKE_SOURCE_DIR}/translate)
+    set_tests_properties(test_radx_write_edges PROPERTIES
+        WORKING_DIRECTORY ${FIXTURES})
 endif()

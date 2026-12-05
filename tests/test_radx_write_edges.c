@@ -1,0 +1,189 @@
+/* test_radx_write_edges.c
+ *
+ * Edge cases of the Radx read-modify-write path (rio_write_ray ->
+ * rio_vol_put_ray_field_si16 -> rio_write_sweep_end): the editor writes each
+ * edited ray back into the volume it was read from, and that volume is
+ * written over the original file. Each case builds a synthetic file with
+ * libRadx (radx_fixture_maker.cc) in a private temp dir, runs an edit pass
+ * through a dgi the way dd_edd does, and checks the file with the shim
+ * reader (rio_vol_open), which sees every gate of every ray.
+ *
+ *   gates    A ray with more gates than the dgi's number_cells (ray 0 is
+ *            shorter, or the sweep has more than MAXCVGATES gates): gates
+ *            past number_cells must be left alone, not erased.
+ *
+ * Usage: test_radx_write_edges <case>.  cwd = tests/fixtures.
+ */
+
+#include <gtk/gtk.h>
+#include <glib/gstdio.h>
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "dorade_headers.h"
+#include "dd_defines.h"
+#include "radar_io.h"
+#include "radx_fixture_maker.h"
+#include "test_app_runner.h"
+#include "soloiv_core_gtk_protos.h"
+#include "s2_protos.h"
+#include "soloedit_protos.h"
+
+#define WIN 4
+#define GROUND_CF1 "ground/cf1/cfrad.20140703_215739.317_to_20140703_215757.406_KLTX_SUR.nc"
+#define VOLUME_CF1 "volume/cfrad.20240903_120049.313_to_20240903_120613.852_SEAPOL_SUR.nc"
+
+static const char *g_case = "gates";
+static char *g_tmp;
+
+static gchar *fixture(const char *rel)
+{
+    const char *e = g_getenv("SOLOIV_FIXTURE_DIR");
+    return g_build_filename((e && *e) ? e : SOLOIV_FIXTURE_DIR, rel, NULL);
+}
+
+/* Index of field `name` in an open shim volume, or -1. */
+static int shim_field(RioVolH vh, const char *name)
+{
+    int f, n = rio_vol_nfields(vh);
+    for (f = 0; f < n; f++)
+        if (!g_strcmp0(rio_vol_field_name(vh, f), name)) return f;
+    return -1;
+}
+
+/* Every gate of field `name` on volume ray `ray` of `path` (g_free), with
+ * missing gates as NAN. NULL if the ray lacks the field. */
+static float *shim_ray(const char *path, const char *name, int ray, int *ng)
+{
+    RioVolH vh = rio_vol_open(path);
+    const float *d;
+    float miss, *out = NULL;
+    int f, i;
+    g_assert_nonnull(vh);
+    f = shim_field(vh, name);
+    if (f >= 0 && rio_vol_ray_field_fl32(vh, ray, f, &d, ng, &miss) == 0) {
+        out = g_new(float, *ng);
+        for (i = 0; i < *ng; i++) out[i] = d[i] == miss ? NAN : d[i];
+    }
+    rio_vol_close(vh);
+    return out;
+}
+
+/* Load sweep `sweep` of dir/file into the dgi of window WIN. */
+static struct dd_general_info *load(const char *file, int sweep, int *nrays)
+{
+    struct dd_general_info *dgi = dd_window_dgi(WIN);
+    gchar *dslash = g_strdup_printf("%s/", g_tmp);
+    rio_invalidate_read(dgi);
+    g_strlcpy(dgi->directory_name, dslash, sizeof(dgi->directory_name));
+    g_strlcpy(dgi->sweep_file_name, file, sizeof(dgi->sweep_file_name));
+    dgi->source_fmt = CFRADIAL_FMT;
+    dgi->rio_req_sweep = sweep;
+    g_free(dslash);
+    *nrays = dd_absorb_header_info(dgi);
+    g_assert_cmpint(*nrays, >, 0);
+    return dgi;
+}
+
+/* An edit pass over the loaded sweep: gate g of field slot fn gets phys[k]
+ * (as the editor's scaled int16) for each k < n, on every ray. */
+static void edit_pass(struct dd_general_info *dgi, int nrays, int fn,
+                      const int *gates, const float *phys, int n)
+{
+    struct parameter_d *p = dgi->dds->parm[fn];
+    int r, k;
+    for (r = 0; r < nrays; r++) {
+        short *q;
+        g_assert_cmpint(dd_absorb_ray_info(dgi), >=, 1);
+        q = (short *)dgi->dds->qdat_ptrs[fn];
+        for (k = 0; k < n; k++)
+            q[gates[k]] = (short)lrint(phys[k] * p->parameter_scale +
+                                       p->parameter_bias);
+        g_assert_cmpint(rio_write_ray(dgi), ==, 1);
+    }
+    g_assert_cmpint(rio_write_sweep_end(dgi), ==, 0);
+}
+
+static gboolean same_val(float a, float b)
+{
+    return (isnan(a) && isnan(b)) || a == b;
+}
+
+/* ---- gates: data past number_cells survives an edit ---------------- */
+static void case_gates(void)
+{
+    const char *file = "cfrad.20140703_215739.317_to_20140703_215757.406_KLTX_SUR.nc";
+    gchar *src = fixture(GROUND_CF1), *dst = g_build_filename(g_tmp, file, NULL);
+    struct dd_general_info *dgi;
+    float *before, *after, val = 12.34f;
+    int nrays, nb, na, fn, g0 = 0, i, lost = 0;
+
+    /* ray 0 shorter than the rest: the dgi is sized from ray 0 */
+    g_assert_cmpint(rfm_shorten_ray0(src, dst, RFM_CF1, 40), ==, 0);
+    before = shim_ray(dst, "DBZ", 1, &nb);
+    g_assert_nonnull(before);
+    g_assert_cmpint(nb, >, 40);
+
+    dgi = load(file, 0, &nrays);
+    g_assert_cmpint(dgi->dds->celv->number_cells, ==, 40);
+    fn = dd_find_field(dgi, "DBZ");
+    g_assert_cmpint(fn, >=, 0);
+    edit_pass(dgi, nrays, fn, &g0, &val, 1);
+    rio_invalidate_read(dgi);
+
+    after = shim_ray(dst, "DBZ", 1, &na);
+    g_assert_nonnull(after);
+    g_assert_cmpint(na, ==, nb);
+    g_assert_cmpfloat(fabsf(after[0] - val), <, 0.006);   /* the edit */
+    for (i = 1; i < nb; i++)
+        if (!same_val(before[i], after[i])) {
+            if (!lost)
+                g_printerr("gate %d: %g -> %g\n", i, before[i], after[i]);
+            lost++;
+        }
+    if (lost)
+        g_error("%d gates of ray 1 changed by an edit of gate 0 only "
+                "(number_cells %d, ray has %d gates)", lost, 40, nb);
+    g_free(before);
+    g_free(after);
+    g_free(src);
+    g_free(dst);
+}
+
+static void action(GtkWidget *main_window, gpointer user_data)
+{
+    (void)main_window;
+    (void)user_data;
+    if (!strcmp(g_case, "gates"))
+        case_gates();
+    else
+        g_error("unknown case %s", g_case);
+    g_message("[write_edges:%s] ok", g_case);
+}
+
+int main(int argc, char *argv[])
+{
+    gchar *appid;
+    int rc;
+
+    g_test_init(&argc, &argv, NULL);
+    if (argc > 1) g_case = argv[1];
+    g_tmp = g_dir_make_tmp("soloiv_wedge_XXXXXX", NULL);
+    g_assert_nonnull(g_tmp);
+    appid = g_strdup_printf("org.lrose.soloiv.test.writeedges.%s", g_case);
+    rc = test_app_runner_run(appid, action, NULL);
+    g_free(appid);
+    {
+        GDir *d = g_dir_open(g_tmp, 0, NULL);
+        const char *n;
+        while (d && (n = g_dir_read_name(d))) {
+            gchar *p = g_build_filename(g_tmp, n, NULL);
+            g_remove(p);
+            g_free(p);
+        }
+        if (d) g_dir_close(d);
+        g_rmdir(g_tmp);
+    }
+    return rc;
+}

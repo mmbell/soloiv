@@ -550,10 +550,14 @@ int rio_vol_put_ray_field_si16(RioVolH vh, int rayIdx, const char *name,
     field_to_fl32(fld, orig, &miss);
     const size_t n = orig.size();
 
-    /* Which gates did the edit change? */
+    /* Which gates did the edit change? Only the first ngates are the
+     * editor's: the dgi is sized from the sweep's first ray (and capped at
+     * MAXCVGATES), so a longer ray's gates past ngates were never read into
+     * q[] -- leave them exactly as they are. */
+    const size_t nq = (size_t) ngates < n ? (size_t) ngates : n;
     std::vector<char> changed(n, 0);
     bool any = false;
-    for (size_t i = 0; i < n; i++) {
+    for (size_t i = 0; i < nq; i++) {
       short was;
       float v = orig[i];
       if (v == miss || !std::isfinite(v)) {
@@ -564,8 +568,7 @@ int rio_vol_put_ray_field_si16(RioVolH vh, int rayIdx, const char *name,
         if (sq < -32767.0) sq = -32767.0;
         was = static_cast<short>(sq);
       }
-      short now = ((int)i < ngates) ? q[i] : bad;
-      if (now != was) { changed[i] = 1; any = true; }
+      if (q[i] != was) { changed[i] = 1; any = true; }
     }
     if (!any) return 0;
 
@@ -579,9 +582,9 @@ int rio_vol_put_ray_field_si16(RioVolH vh, int rayIdx, const char *name,
     }
     const double s = fld->getScale() != 0.0 ? fld->getScale() : 1.0;
     const double o = fld->getOffset();
-    for (size_t i = 0; i < n; i++) {
+    for (size_t i = 0; i < nq; i++) {
       if (!changed[i]) continue;
-      short now = ((int)i < ngates) ? q[i] : bad;
+      short now = q[i];
       bool isbad = (now == bad);
       double phys = (now - parm_bias) / pscale;
       switch (dt) {
