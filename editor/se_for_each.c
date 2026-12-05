@@ -287,6 +287,7 @@ int se_cpy_field(int arg, struct ui_command *cmds)
     tt = (short *)((char *)dds->rdat[fnd] + sizeof(struct paramdata_d));
 # endif
     bad = dds->parm[fnd]->bad_data;
+    src_bad = dds->parm[fns]->bad_data; /* the source's own flag */
     zz = ss +nc;
 
     /*
@@ -295,7 +296,7 @@ int se_cpy_field(int arg, struct ui_command *cmds)
     if(strncmp(cmds->uc_text, "duplicate", 3) == 0) {
       if(rescale) {
 	for(; ss < zz; ss++,tt++) { /* dont use boundary */
-	  if(*ss == bad) {
+	  if(*ss == src_bad) {
 	    *tt = bad;
 	  }
 	  else {
@@ -325,11 +326,13 @@ int se_cpy_field(int arg, struct ui_command *cmds)
 	}
 	else {
 	    for( ; nn-- ; ii += inc ) {
-		if(*( ss + ii - fshift ) == bad) {
+		if(*( ss + ii - fshift ) == src_bad) {
 		    *( tt + ii ) = bad;
 		}
 		else {
-		    x = DD_UNSCALE((float)( *ss + ii - fshift )
+		    /* (was *ss + ii - fshift: the offset was added to the
+		     * value of the first gate instead of indexing) */
+		    x = DD_UNSCALE((float)( *( ss + ii - fshift ) )
 				   , rcp_scale, srs_bias);
 		    *( tt + ii ) = DD_SCALE(x, dst_scale, dst_bias);
 		}
@@ -376,7 +379,7 @@ int se_cpy_field(int arg, struct ui_command *cmds)
       for(; ss < zz; ss++,tt++,bnd++) {
 	if(*bnd) {
 	  if(rescale) {
-	    if(*ss == bad) {
+	    if(*ss == src_bad) {
 	      *tt = bad;
 	    }
 	    else {
