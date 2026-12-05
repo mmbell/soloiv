@@ -492,7 +492,7 @@ static const gchar * flag_freckles[] = {
 " ",
 "    freckle-average is <integer> gates",
 "!  number of gates in the running average",
-"    freckle_threshold is <real>",
+"    freckle-threshold is <real>",
 "!  maximum acceptable shear for determining a freckle",
 " ",
 "!  Set a flag if the difference between point and the running average",
