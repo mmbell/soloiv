@@ -611,10 +611,11 @@ void produce_ncdf(struct dd_general_info *dgi, int finish)
 	strcpy( ncs->prefix, "tmp_" );
 
 	if( (aa = get_tagged_string("NC_DIR")) ) {
-	  slash_path( ncs->dir_name, aa );
+	  slash_path_n( ncs->dir_name, sizeof(ncs->dir_name), aa );
 	}
 	else {
-	  slash_path( ncs->dir_name, dgi->directory_name );
+	  slash_path_n( ncs->dir_name, sizeof(ncs->dir_name)
+			, dgi->directory_name );
 	}
 	if( (aa = get_tagged_string( "OPTIONS" ))) {
 	  mark = 0;
@@ -665,22 +666,20 @@ void produce_ncdf(struct dd_general_info *dgi, int finish)
 
 static void ncdf_finish(struct ncdf_production *ncp)
 {
-  char str[256], str2[256], *aa, ii;
+  char str[2*DGI_PATH_LEN], str2[2*DGI_PATH_LEN], dir[DGI_PATH_LEN+2], *aa, ii;
 
   if( ncp->ray_count < 1 )
     { return; }
 
     nc_close( ncp->ncid );
-    slash_path(str, ncs->dir_name);
-    strcat( str, ncs->prefix );
-    strcat( str, ncp->filename );
+    slash_path_n(dir, sizeof(dir), ncs->dir_name);
+    snprintf(str, sizeof(str), "%s%s%s", dir, ncs->prefix, ncp->filename);
  
     if( ncp->ray_count < dd_min_rays_per_sweep() ) {
       ii = unlink(str);
       return;
     }
-    slash_path(str2, ncs->dir_name);
-    strcat( str2, ncp->filename );
+    snprintf(str2, sizeof(str2), "%s%s", dir, ncp->filename);
     ii = rename( str, str2 );
 }
 /* c------------------------------------------------------------------------ */

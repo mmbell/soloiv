@@ -150,7 +150,7 @@ void sxm_apply_changez(int frme)
     celv = dgi->dds->celvc;
     dgi->compression_scheme = HRD_COMPRESSION;
     dgi->disk_output = YES;
-    slash_path(dgi->directory_name, usi->directory);
+    slash_path_n(dgi->directory_name, sizeof(dgi->directory_name), usi->directory);
     /*
      * find the sweep numbers that bracket the changes
      */
@@ -2411,7 +2411,7 @@ void sxm_update_examine_data(int frme, int wgt_btn)
 	g_string_append_printf (gs_complaints, "Unable to open sweep %s\n", str);
 	return;
     }
-    slash_path(dgi->directory_name, tssi->directory);
+    slash_path_n(dgi->directory_name, sizeof(dgi->directory_name), tssi->directory);
     dgi->in_swp_fid = wwptrx->file_id;
     dgi_buf_rewind(dgi);
     dd_absorb_header_info(dgi);
@@ -2669,7 +2669,7 @@ void sxm_update_examine_data(int frme, int wgt_btn)
 		g_string_append_printf (gs_complaints, "Unable to open sweep %s\n", str);
 		return;
 	    }
-	    slash_path(dgi->directory_name, tssi->directory);
+	    slash_path_n(dgi->directory_name, sizeof(dgi->directory_name), tssi->directory);
 	    dgi->in_swp_fid = wwptrx->file_id;
 	    dgi_buf_rewind(dgi);
 	    dd_absorb_header_info(dgi);

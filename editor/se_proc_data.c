@@ -176,7 +176,7 @@ void dd_edd(int time_series, int automatic, int down, double d_ctr)
    celv = dgi->dds->celvc;
    dgi->compression_scheme = HRD_COMPRESSION;
    dgi->disk_output = YES;
-   slash_path(dgi->directory_name, usi->directory);
+   slash_path_n(dgi->directory_name, sizeof(dgi->directory_name), usi->directory);
    seds->process_ray_count = seds->volume_count = seds->sweep_count = 0;
    seds->setup_input_ndx = 0;
    seds->modified = seds->finish_up = NO;

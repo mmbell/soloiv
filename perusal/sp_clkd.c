@@ -267,7 +267,7 @@ void sp_ts_seek_field_vals(int frme)
 	    solo_message(mess);
 	    return;
 	}
-	slash_path(dgi->directory_name, tssi->directory);
+	slash_path_n(dgi->directory_name, sizeof(dgi->directory_name), tssi->directory);
 	dgi->in_swp_fid = wwptr->file_id;
 	dd_absorb_header_info(dgi);
 	/* The read above freed dgi->source_rat and built a new one, so the
@@ -686,7 +686,7 @@ void sp_locate_this_point(struct solo_click_info *sci, struct bnd_point_mgmt *bp
 	    uii_printf("Unable to open sweep %s\n", str);
 	    return;
 	}
-	slash_path(dgi->directory_name, tssi->directory);
+	slash_path_n(dgi->directory_name, sizeof(dgi->directory_name), tssi->directory);
 	dgi->in_swp_fid = wwptrld->file_id;
 	dd_absorb_header_info(dgi);
 	wwptrld->sweep_file_modified = NO;

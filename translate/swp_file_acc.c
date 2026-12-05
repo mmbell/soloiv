@@ -1186,9 +1186,11 @@ int ddswp_new_sweep_v3(struct unique_sweepfile_info_v3 *usi)
     if(dgi->in_swp_fid > 0)
 	  close(dgi->in_swp_fid);
 
-    slash_path(str, usi->directory);
-    strcat(str, usi->filename);
-    strcpy( dgi->orig_sweep_file_name, usi->filename );
+    snprintf(str, sizeof(str), "%s%s%s", usi->directory,
+	     (*usi->directory && usi->directory[strlen(usi->directory)-1] != '/')
+	     ? "/" : "", usi->filename);
+    snprintf(dgi->orig_sweep_file_name, sizeof(dgi->orig_sweep_file_name)
+	     , "%s", usi->filename);
 
     if((dgi->in_swp_fid = open(str, 0)) < 1 ) {
 	ierr = YES;
@@ -1198,8 +1200,9 @@ int ddswp_new_sweep_v3(struct unique_sweepfile_info_v3 *usi)
 	return(END_OF_TIME_SPAN);
     }
 #ifdef SOLOIV_IO_BACKEND_RADX
-    strcpy(dgi->sweep_file_name, usi->filename);
-    slash_path(dgi->directory_name, usi->directory);
+    snprintf(dgi->sweep_file_name, sizeof(dgi->sweep_file_name), "%s"
+	     , usi->filename);
+    slash_path_n(dgi->directory_name, sizeof(dgi->directory_name), usi->directory);
     if (rio_should_use_radx(usi->filename))
 	dgi->source_fmt = CFRADIAL_FMT;        /* rio-managed (CfRadial or DORADE) */
     else if (dgi->source_fmt == CFRADIAL_FMT)

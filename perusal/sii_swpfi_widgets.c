@@ -138,7 +138,7 @@ sii_set_swpfi_info (guint frame_num, gint sweep_num)
   swi.sweep_num = sweep_num;	/* >= 0 => swpfi list selection */
 
   aa = gtk_editable_get_text (GTK_EDITABLE (sd->data_widget[SWPFI_DIR]));
-  strcpy (swi.directory_name, aa);
+  g_strlcpy (swi.directory_name, aa, sizeof (swi.directory_name));
 
   aa = gtk_editable_get_text (GTK_EDITABLE (sd->data_widget[SWPFI_RADAR_NAME]));
   strcpy (str, aa);

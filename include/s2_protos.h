@@ -544,6 +544,7 @@ char *put_tagged_string(char *tag, char *string);
 int se_free_raqs(void);
 struct running_avg_que *se_return_ravgs(int nvals);
 char *slash_path(char *dst, const char *srs);
+char *slash_path_n(char *dst, size_t cap, const char *srs);
 void slm_dump_list(struct solo_list_mgmt *slm);
 void slm_print_list(struct solo_list_mgmt *slm);
 void solo_add_list_entry(struct solo_list_mgmt *which, char *entry, int len);

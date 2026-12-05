@@ -389,6 +389,10 @@ if(SOLOIV_IO_BACKEND STREQUAL "radx")
     soloiv_add_i25_test(test_edit_write_fails)                  # default: rodir
     soloiv_add_i25_variant(test_edit_write_fails rofile rofile)
 
+    # A 110-character file name in a 115-character directory path: loads,
+    # edits in place, re-reads; the dgi path fields hold them in bounds.
+    soloiv_add_i25_test(test_edit_long_path)
+
     # Two files with the same time in one directory: the editor's input pick
     # (dd_sweepfile_list_v3) and the display's (d_mddir_file_info_v3) agree.
     soloiv_add_i25_test(test_catalog_duplicate_pick)

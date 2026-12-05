@@ -84,7 +84,7 @@ int displayq(int click_frme, int command)
     char mess[256];
     double d, dfxd0, dfxd1, dfxd2, d0, d2;
     double tstamp0, tstamp1, tstamp2, d_sweepfile_time_stamp;
-    char file_info[88], file_name[88], str[256], *sptrs[32];
+    char file_info[88], file_name[DDFN_NAME_SIZE], str[256], *sptrs[32];
     int tvn, return_flag = 0, nt;
     float ff;
 
@@ -1100,9 +1100,10 @@ int solo_nab_next_file(int frme, int file_action, int version, int sweep_skip, i
 	return(NO);
     }
     dgi = dd_window_dgi(frme);
-    slash_path(dgi->directory_name, wwptr->sweep->directory_name);
+    slash_path_n(dgi->directory_name, sizeof(dgi->directory_name), wwptr->sweep->directory_name);
     dgi->in_swp_fid = wwptr->file_id;
-    strcpy(dgi->sweep_file_name, wwptr->sweep->file_name);
+    snprintf(dgi->sweep_file_name, sizeof(dgi->sweep_file_name), "%s",
+	     wwptr->sweep->file_name);
 #ifdef SOLOIV_IO_BACKEND_RADX
     if (rio_should_use_radx(wwptr->sweep->file_name))
       dgi->source_fmt = CFRADIAL_FMT;        /* rio-managed (CfRadial or DORADE) */
@@ -1137,8 +1138,9 @@ int solo_nab_next_file(int frme, int file_action, int version, int sweep_skip, i
     tssi = wwptr->tsrt->tssi_top +1;
     tssi->dir_num = frme;
     tssi->ray_count = dgi->dds->swib->num_rays;
-    strcpy(tssi->directory, wwptr->sweep->directory_name);
-    strcpy(tssi->filename, wwptr->sweep->file_name);
+    g_strlcpy(tssi->directory, wwptr->sweep->directory_name,
+	      sizeof(tssi->directory));
+    g_strlcpy(tssi->filename, wwptr->sweep->file_name, sizeof(tssi->filename));
     wwptr->tsrt->sweep_count = 1;
 
     return(YES);

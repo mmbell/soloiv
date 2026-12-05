@@ -55,8 +55,8 @@ static char vcid[] = "$Id$";
 # include "solo_utils.h"
 
 /* Capacity assumed for the caller-supplied buffers filled by
- * ddfn_file_name() and ddfn_file_info_line().  The callers (perusal, editor
- * and translate) pass buffers of 88 bytes or more.
+ * ddfn_file_info_line() (88 bytes or more) and ddfn_file_name()
+ * (DDFN_NAME_SIZE or more).  The callers are perusal, editor and translate.
  */
 # define DDFN_BUF_SIZE 88
 # include <s2_protos.h>
@@ -265,7 +265,7 @@ void ddfn_file_name(struct dd_file_name_v3 *ddfn, char *name)
     int v;
 
     if(ddfn->raw_name[0]) {     /* non-DORADE name (e.g. CfRadial) */
-	strcpy(name, ddfn->raw_name);
+	snprintf(name, DDFN_NAME_SIZE, "%s", ddfn->raw_name);
 	return;
     }
 
@@ -275,8 +275,9 @@ void ddfn_file_name(struct dd_file_name_v3 *ddfn, char *name)
     /* be sure and tack on the comments
      */
     if(*ddfn->comment){
-	strcat(name, ".");
-	strcat(name, ddfn->comment);
+	size_t n = strlen(name);
+	if(n < DDFN_NAME_SIZE)
+	    snprintf(name + n, DDFN_NAME_SIZE - n, ".%s", ddfn->comment);
     }
     return;
 }

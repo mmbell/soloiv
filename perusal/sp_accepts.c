@@ -543,7 +543,7 @@ int solo_set_sweep_info(struct sweep_widget_info *swi)
     wwptr->swpfi_time_sync_set = time_sync = swi->timesync_flag;
     wwptr->swpfi_filter_set = swi->filter_flag;
     
-    slash_path(str, swi->directory_name);
+    slash_path_n(str, sizeof(str), swi->directory_name);
     dir_changed = strcmp(str, wwptr->sweep->directory_name);
 
     if(!strcmp(swi->start_time_text, wwptr->start_time_text)) {
@@ -578,7 +578,8 @@ int solo_set_sweep_info(struct sweep_widget_info *swi)
 	   sii_message (mess);
 	   return(SOLO_BAD_DIR_NAME);
 	}
-	strcpy(wwptr->sweep->directory_name, str);
+	g_strlcpy(wwptr->sweep->directory_name, str
+		  , sizeof(wwptr->sweep->directory_name));
 	/*
 	 * see if the current radar exists in the new directory
 	 */

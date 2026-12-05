@@ -283,8 +283,9 @@ int sp_ts_data_loop(struct ts_linked_frames *tsLink0, struct unique_sweepfile_in
 	    tssi = tsrt->tssi_top + tsrt->sweep_count;
 	    tssi->dir_num = usi->dir_num;
 	    tssi->ray_count = usi->num_rays;
-	    strcpy(tssi->directory, usi->directory);
-	    strcpy(tssi->filename, usi->filename);
+	    g_strlcpy(tssi->directory, usi->directory
+		      , sizeof(tssi->directory));
+	    g_strlcpy(tssi->filename, usi->filename, sizeof(tssi->filename));
 	    mark |= 2;
 	 }
 	 t_pxl += pxl_span;

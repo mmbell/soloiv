@@ -225,8 +225,8 @@ int dd_flush(int flush_radar_num)
      * reason is in rio_last_write_error)
      */
     int ii, jj, nn, rc = 0;
-    /* dir: a directory_name (88) plus '/'; str/str2: dir + a file name */
-    char dir[128], str[256], str2[256];
+    /* dir: a directory_name plus '/'; str/str2: dir + a file name */
+    char dir[DGI_PATH_LEN+2], str[2*DGI_PATH_LEN+2], str2[2*DGI_PATH_LEN+2];
     struct dd_input_sweepfiles_v3 *dis;
     struct dd_general_info *dgi;
     struct dds_structs *dds;
@@ -317,7 +317,7 @@ int dd_flush(int flush_radar_num)
 	    dd_close( dgi->sweep_fid );
 	    sizeof_prev_file = sswb->sizeof_file;
 	    dgi->sweep_fid = 0;
-	    slash_path(dir, dgi->directory_name);
+	    slash_path_n(dir, sizeof(dir), dgi->directory_name);
 	    if(dis->editing && dis->usi_top &&
 	       !dis->usi_top->new_version_flag &&
 	       *dgi->orig_sweep_file_name) {
@@ -352,7 +352,7 @@ int dd_flush(int flush_radar_num)
 	    dd_close( dgi->sweep_fid );
 	    dgi->sweep_fid = 0;
 	    dd_rotang_table(dgi, RESET);
-	    slash_path(dir, dgi->directory_name);
+	    slash_path_n(dir, sizeof(dir), dgi->directory_name);
 	    snprintf(str, sizeof(str), "%s%s", dir, dgi->sweep_file_name);
 	    dd_unlink(str);
 	}
@@ -392,7 +392,10 @@ void dd_insert_headers(struct dd_general_info *dgi)
     dd_file_name_ms("swp", dgi->sweep_time_stamp, dd_radar_name(dds)
 		    , dgi->version, dgi->sweep_file_name
 		    , dgi->swp_que->segment_num);
-    strcat(dgi->sweep_file_name, ".tmp"); /* this will be removed later */
+    /* ".tmp" will be removed later */
+    nn = strlen(dgi->sweep_file_name);
+    snprintf(dgi->sweep_file_name + nn, sizeof(dgi->sweep_file_name) - nn
+	     , ".tmp");
     
     dd_scan_mode_mne( dgi->dds->radd->scan_mode, scan_mode_mne );
     dd_stats = dd_return_stats_ptr();
