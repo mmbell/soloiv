@@ -414,7 +414,7 @@ if(SOLOIV_IO_BACKEND STREQUAL "radx")
     target_include_directories(test_radx_write_edges PRIVATE ${CMAKE_SOURCE_DIR}/translate)
     set_tests_properties(test_radx_write_edges PROPERTIES
         WORKING_DIRECTORY ${FIXTURES})
-    foreach(c si08 absent)
+    foreach(c si08 absent longname)
         add_test(NAME test_radx_write_edges_${c} COMMAND test_radx_write_edges ${c})
         set_tests_properties(test_radx_write_edges_${c} PROPERTIES
             TIMEOUT 60 WORKING_DIRECTORY ${FIXTURES})

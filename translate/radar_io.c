@@ -64,9 +64,10 @@ struct rio_state {
    * half-edited vol. */
   int     dirty;
   /* Per parm[] slot: the 8-char key it was given at header read and the full
-   * Radx field name behind it (long names are truncated in parm[]). */
+   * Radx field name behind it (long names are truncated in parm[]; the full
+   * name is malloc'd, any length, NULL for an unused slot). */
   char    src_key[MAX_PARMS][12];
-  char    src_name[MAX_PARMS][128];
+  char   *src_name[MAX_PARMS];
   /* Fields rio_write_ray had to re-pack (an edited value did not fit their
    * native integer packing), for the notice rio_write_sweep_end posts. */
   char    repacked[256];
@@ -617,6 +618,11 @@ int rio_read_header(struct dd_general_info *dgi)
    * (swp_file_acc.c); the Radx path was missing it. */
   for (i = 0; i < MAX_PARMS; i++)
     dds->field_present[i] = NO;
+  for (pn = 0; pn < MAX_PARMS; pn++) {
+    free(st->src_name[pn]);
+    st->src_name[pn] = NULL;
+    st->src_key[pn][0] = '\0';
+  }
   for (pn = 0; pn < st->nfields; pn++) {
     RioField fm;
     float scale = 100.0f, bias = 0.0f;
@@ -632,8 +638,7 @@ int rio_read_header(struct dd_general_info *dgi)
     full = rio_vol_field_name(st->vol, pn);
     snprintf(st->src_key[pn], sizeof(st->src_key[pn]), "%s",
              parm->parameter_name);
-    snprintf(st->src_name[pn], sizeof(st->src_name[pn]), "%s",
-             full ? full : fm.name);
+    st->src_name[pn] = strdup(full ? full : fm.name);
     str_terminate(parm->param_units, fm.units, 8);
     parm->binary_format = DD_16_BITS;
     parm->parameter_scale = scale;
@@ -758,8 +763,10 @@ void rio_seek_ray(struct dd_general_info *dgi, int ray_index)
 void rio_close(struct dd_general_info *dgi)
 {
   struct rio_state *st = rio_get_state(dgi);
+  int i;
   if (!st) return;
   if (st->vol) rio_vol_close(st->vol);
+  for (i = 0; i < MAX_PARMS; i++) free(st->src_name[i]);
   free(st);
   dgi->gpptr7 = NULL;
 }
@@ -832,7 +839,8 @@ int rio_write_ray(struct dd_general_info *dgi)
     if (!dds->field_present[pn] || !dds->qdat_ptrs[pn]) continue;
     str_terminate(key, parm->parameter_name, 8);
     str_terminate(units, parm->param_units, 8);
-    existing = pn < st->nfields && strcmp(key, st->src_key[pn]) == 0;
+    existing = pn < st->nfields && st->src_name[pn] &&
+               strcmp(key, st->src_key[pn]) == 0;
     name = existing ? st->src_name[pn] : key;
     rc = rio_vol_put_ray_field_si16(st->vol, rayIdx, name, units, ncells,
                                     parm->parameter_scale,
@@ -851,7 +859,7 @@ int rio_write_ray(struct dd_general_info *dgi)
   /* A source field the editor did not write for this ray was dropped
    * (ignore-field) or its slot re-used: drop it from the ray too. */
   for (pn = 0; pn < st->nfields; pn++) {
-    if (!wrote[pn] &&
+    if (!wrote[pn] && st->src_name[pn] &&
         rio_vol_remove_ray_field(st->vol, rayIdx, st->src_name[pn]) < 0)
       ok = 0;
   }

@@ -18,6 +18,8 @@
  *   absent   A ray that lacks a source field (a CfRadial-2 sweep group
  *            without it) must not gain an all-missing copy of it when
  *            another field is edited.
+ *   longname A field whose name is 128+ characters is written back under
+ *            its full name, not duplicated under a truncated one.
  *
  * Usage: test_radx_write_edges <case>.  cwd = tests/fixtures.
  */
@@ -238,6 +240,52 @@ static void case_absent(void)
     g_free(dst);
 }
 
+/* ---- longname: a 138-character field name round-trips ---------------- */
+static void case_longname(void)
+{
+    const char *file = "cfrad.20140703_215739.317_to_20140703_215757.406_KLTX_SUR.nc";
+    gchar *src = fixture(GROUND_CF1), *dst = g_build_filename(g_tmp, file, NULL);
+    gchar *xs = g_strnfill(130, 'x'), *lname = g_strconcat("DBZLONG_", xs, NULL);
+    struct dd_general_info *dgi;
+    RioVolH vh;
+    float val = 12.34f, *a;
+    int nrays, fn, g0 = 0, nf0, nf1, f, n = 0, ng;
+
+    g_assert_cmpint(strlen(lname), ==, 138);
+    g_assert_cmpint(rfm_rename_field(src, dst, RFM_CF1, "DBZ", lname), ==, 0);
+    vh = rio_vol_open(dst);
+    g_assert_nonnull(vh);
+    nf0 = rio_vol_nfields(vh);
+    g_assert_cmpint(shim_field(vh, lname), >=, 0);
+    rio_vol_close(vh);
+
+    dgi = load(file, 0, &nrays);
+    fn = dd_find_field(dgi, "DBZLONG_");
+    g_assert_cmpint(fn, >=, 0);
+    edit_pass(dgi, nrays, fn, &g0, &val, 1);
+    rio_invalidate_read(dgi);
+
+    vh = rio_vol_open(dst);
+    g_assert_nonnull(vh);
+    nf1 = rio_vol_nfields(vh);
+    for (f = 0; f < nf1; f++)
+        if (g_str_has_prefix(rio_vol_field_name(vh, f), "DBZLONG_")) {
+            g_printerr("field %d: %s\n", f, rio_vol_field_name(vh, f));
+            n++;
+        }
+    rio_vol_close(vh);
+    if (nf1 != nf0 || n != 1)
+        g_error("%d fields before, %d after; %d named DBZLONG_*", nf0, nf1, n);
+    a = shim_ray(dst, lname, 1, &ng);
+    g_assert_nonnull(a);
+    g_assert_cmpfloat(fabsf(a[0] - val), <, 0.006);   /* edited in place */
+    g_free(a);
+    g_free(lname);
+    g_free(xs);
+    g_free(src);
+    g_free(dst);
+}
+
 static void action(GtkWidget *main_window, gpointer user_data)
 {
     (void)main_window;
@@ -248,6 +296,8 @@ static void action(GtkWidget *main_window, gpointer user_data)
         case_si08();
     else if (!strcmp(g_case, "absent"))
         case_absent();
+    else if (!strcmp(g_case, "longname"))
+        case_longname();
     else
         g_error("unknown case %s", g_case);
     g_message("[write_edges:%s] ok", g_case);
