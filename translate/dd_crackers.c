@@ -2519,6 +2519,8 @@ void crackers(char *srs, char *dst, const int item_count, const int ndx_cnt, int
 
       }
       itm += *(row + skp_ndx);
+      if(itm >= item_count)
+	break;		/* no next row: don't read past the table */
       row = tbl + itm * ndx_cnt;
       ss = srs + (*(row + srs_ndx));
       tt = dst + (*(row + dst_ndx));
@@ -2546,7 +2548,8 @@ void piraq_crackers(char *srs, char *dst, int item_count, int ndx_cnt, int *tbl,
        case type_long:
        case type_float:
        case type_int:
-	 memcpy(tt, ss, *(row + rpt_ndx) * sizeof(long));
+	 /* the tables describe 32-bit items; sizeof(long) is 8 on LP64 */
+	 memcpy(tt, ss, *(row + rpt_ndx) * 4);
 	 break;
 
        case type_double:	/* same as unpacking two floats? */
@@ -2558,6 +2561,8 @@ void piraq_crackers(char *srs, char *dst, int item_count, int ndx_cnt, int *tbl,
 
       }
       itm += *(row + skp_ndx);
+      if(itm >= item_count)
+	break;		/* no next row: don't read past the table */
       row = tbl + itm * ndx_cnt;
       ss = srs + (*(row + srs_ndx));
       tt = dst + (*(row + dst_ndx));

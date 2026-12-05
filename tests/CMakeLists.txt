@@ -116,6 +116,7 @@ set_tests_properties(test_window_file_corrupt PROPERTIES
 # buffers; a zero/tiny range used to loop forever past the end, and huge
 # values overran it. Pure editor-code test (no GUI): a hang is a failure.
 soloiv_add_test(test_histogram_output)
+soloiv_add_test(test_crackers_bounds)
 set_tests_properties(test_histogram_output PROPERTIES TIMEOUT 30)
 
 # These GUI tests open data-dependent widgets, so they need a loaded sweep:
