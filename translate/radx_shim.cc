@@ -562,8 +562,9 @@ int rio_vol_cfac(RioVolH vh, int rayIdx, RioCfac *out)
  * An existing field keeps its native type, scale and offset. A gate whose
  * original value re-quantizes (exactly as rio_read_ray does) to q[i] keeps
  * its original stored value untouched, so unedited gates -- and with them
- * whole unedited float fields -- stay bit-exact. A missing field is created
- * as SI16 (Radx scale 1/parm_scale, offset -parm_bias/parm_scale).
+ * whole unedited float fields -- stay bit-exact. A field the ray lacks is
+ * created as SI16 (Radx scale 1/parm_scale, offset -parm_bias/parm_scale) --
+ * unless it is a source field and the edit left it all deleted.
  *
  * An edited value an integer field's packing cannot hold (out of range, or
  * landing on its missing value) is not dropped: the field is re-packed as
@@ -589,9 +590,19 @@ int rio_vol_put_ray_field_si16(RioVolH vh, int rayIdx, const char *name,
 
     if (!fld) {
       if (!create) return 1;
+      size_t nr = ray->getNGates();
+      /* A source field this ray lacks (e.g. a CfRadial-2 sweep group
+       * without it) reaches the editor as all-deleted: add it only if the
+       * edit actually put data there. A field new to the volume (a copy to
+       * a new name) is always created. */
+      if (native_meta(h, fname)) {
+        bool data = false;
+        for (size_t i = 0; i < nr && (int)i < ngates && !data; i++)
+          data = q[i] != bad;
+        if (!data) return 0;
+      }
       /* A new field: SI16 straight from the editor's buffer, sized to the
        * ray (editor commands never change the gate count). */
-      size_t nr = ray->getNGates();
       std::vector<Radx::si16> buf(nr, static_cast<Radx::si16>(bad));
       for (size_t i = 0; i < nr && (int)i < ngates; i++) buf[i] = q[i];
       ray->addField(fname, units ? std::string(units) : std::string(),

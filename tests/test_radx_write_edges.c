@@ -15,6 +15,9 @@
  *            field, +-63.5 at scale 0.5) must survive the write, not
  *            become missing; the rest of the field stays as it was, and
  *            the writer posts a notice naming the field.
+ *   absent   A ray that lacks a source field (a CfRadial-2 sweep group
+ *            without it) must not gain an all-missing copy of it when
+ *            another field is edited.
  *
  * Usage: test_radx_write_edges <case>.  cwd = tests/fixtures.
  */
@@ -206,6 +209,35 @@ static void case_si08(void)
     g_free(dst);
 }
 
+/* ---- absent: no all-missing field added to rays that lacked it ------- */
+static void case_absent(void)
+{
+    const char *file = "cfrad2.20240903_120049.313_to_20240903_120613.852_SEAPOL_SUR.nc";
+    gchar *src = fixture(VOLUME_CF1), *dst = g_build_filename(g_tmp, file, NULL);
+    struct dd_general_info *dgi;
+    float val = 12.34f;
+    int nrays, fn, g0 = 0;
+
+    /* CfRadial-2 volume whose first sweep has no VEL */
+    g_assert_cmpint(rfm_drop_field_in_sweep(src, dst, RFM_CF2, "VEL", 0),
+                    ==, 0);
+    g_assert_cmpint(rfm_sweep_has_field(dst, 0, "VEL"), ==, 0);
+    g_assert_cmpint(rfm_sweep_has_field(dst, 1, "VEL"), ==, 1);
+
+    dgi = load(file, 0, &nrays);
+    g_assert_cmpint(dd_find_field(dgi, "VEL"), >=, 0);   /* volume-wide list */
+    fn = dd_find_field(dgi, "DBZ");
+    g_assert_cmpint(fn, >=, 0);
+    edit_pass(dgi, nrays, fn, &g0, &val, 1);
+    rio_invalidate_read(dgi);
+
+    if (rfm_sweep_has_field(dst, 0, "VEL") != 0)
+        g_error("an edit of DBZ added VEL to the sweep that had none");
+    g_assert_cmpint(rfm_sweep_has_field(dst, 1, "VEL"), ==, 1);
+    g_free(src);
+    g_free(dst);
+}
+
 static void action(GtkWidget *main_window, gpointer user_data)
 {
     (void)main_window;
@@ -214,6 +246,8 @@ static void action(GtkWidget *main_window, gpointer user_data)
         case_gates();
     else if (!strcmp(g_case, "si08"))
         case_si08();
+    else if (!strcmp(g_case, "absent"))
+        case_absent();
     else
         g_error("unknown case %s", g_case);
     g_message("[write_edges:%s] ok", g_case);
