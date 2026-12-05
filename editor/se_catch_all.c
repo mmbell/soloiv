@@ -51,13 +51,11 @@ int se_establish_field(struct dd_general_info *dgi, char *src_name, char *dst_na
     /* established a possible new field but does not copy the
      * data from the source field into the new field
      */
-    struct solo_edit_stuff *seds;
     struct dds_structs *dds;
-    int ii, jj, fn, fnsx, fndx, size=0, mark, ns, nd, nc, first_empty;
+    int fn, fnsx, fndx, first_empty;
     int ncopy;
+    char dname[16];
 
-    ns = strlen(src_name);
-    nd = strlen(dst_name);
     dds = dgi->dds;
     /*
      * find the source field
@@ -69,22 +67,28 @@ int se_establish_field(struct dd_general_info *dgi, char *src_name, char *dst_na
 	return(-1);
     }
     /*
-     * deal with the destination field (it may already be there)
+     * Field names are at most 8 characters (parameter_name is not
+     * terminated), so a longer destination name is truncated.
      */
-    first_empty = fndx = -1;	
-
+    snprintf(dname, sizeof(dname), "%.8s", dst_name);
+    if(strlen(dst_name) > 8) {
+	g_string_append_printf
+	  (gs_complaints, "Field name %s is too long; using %s\n"
+	   , dst_name, dname);
+    }
+    /*
+     * deal with the destination field (it may already be there):
+     * an exact name match, not a prefix match (Z must not find ZDR)
+     */
+    first_empty = -1;
     for(fn=0; fn < MAX_PARMS; fn++) {
 	if(!dds->field_present[fn]) {
-	    if(first_empty < 0)
-		  first_empty = fn;
-	    continue;
-	}
-	if(!strncmp(dst_name, dds->parm[fn]->parameter_name, nd)) {
-	    /* destination field! */
-	    fndx = fn;
+	    first_empty = fn;
 	    break;
 	}
     }
+    fndx = dd_find_field(dgi, dname);
+
     if(fndx < 0) {
 	/* create the new parameter
 	 */
@@ -92,24 +96,24 @@ int se_establish_field(struct dd_general_info *dgi, char *src_name, char *dst_na
 	  g_string_append_printf
 	    (gs_complaints, "You have exceeded the %d parameter limit!\n"
 	     , (int)MAX_PARMS);
-	    exit(1);
+	    return(-1);
 	}
 	fndx = fn = first_empty;
 
 	memcpy((char *)dds->parm[fn], (char *)dds->parm[fnsx]
 	       , sizeof(struct parameter_d));
-	strncpy(dds->parm[fn]->parameter_name, dst_name, 8);
+	strncpy(dds->parm[fn]->parameter_name, dname, 8);
 
 	ncopy = *dds->qdat[fn]->pdata_desc == 'R' ?
 	      sizeof(struct paramdata_d)
 		    : dds->parm[fn]->offset_to_data;
 # ifdef NEW_ALLOC_SCHEME
 	memcpy(dds->qdat[fn], dds->qdat[fnsx], ncopy);
-	strncpy(dds->qdat[fn]->pdata_name, dst_name, 8);
+	strncpy(dds->qdat[fn]->pdata_name, dname, 8);
 	dd_alloc_data_field(dgi, fndx);
 # else
 	memcpy(dds->rdat[fn], dds->rdat[fnsx], sizeof(struct paramdata_d));
-	strncpy(dds->rdat[fn]->pdata_name, dst_name, 8);
+	strncpy(dds->rdat[fn]->pdata_name, dname, 8);
 # endif
 
 	dds->field_id_num[fn] =
@@ -118,6 +122,11 @@ int se_establish_field(struct dd_general_info *dgi, char *src_name, char *dst_na
 	dds->number_cells[fn] = dds->number_cells[fnsx];
 	dds->field_present[fn] = YES;
 	dds->last_cell_num[fn] = dds->last_cell_num[fnsx];
+	/* the field counts are one past the highest field index in use */
+	if(fndx >= dgi->num_parms)
+	    dgi->num_parms = fndx+1;
+	if(dds->radd && fndx >= dds->radd->num_parameter_des)
+	    dds->radd->num_parameter_des = fndx+1;
     }
     *fns = fnsx; *fnd = fndx;
     return(fndx);
@@ -186,7 +195,7 @@ int se_once_only(int arg, struct ui_command *cmds)
     else if(strncmp(cmds->uc_text, "deglitch-radius", 11) == 0) {
 	seds->deglitch_radius = (cmdq++)->uc_v.us_v_int;
     }
-    else if(strncmp(cmds->uc_text, "deglitch-min_gates", 11) == 0) {
+    else if(strncmp(cmds->uc_text, "deglitch-min-gates", 11) == 0) {
 	seds->deglitch_min_bins = (cmdq++)->uc_v.us_v_int;
     }
     else if(strncmp(cmds->uc_text, "freckle-threshold", 9) == 0) {
@@ -200,12 +209,18 @@ int se_once_only(int arg, struct ui_command *cmds)
     }
     else if(strncmp(cmds->uc_text, "min-bad-count", 7) == 0) {
 	seds->min_bad_count = (cmdq++)->uc_v.us_v_int;
+	g_string_append_printf
+	  (gs_complaints, "min-bad-count has no effect in soloiv\n");
     }
     else if(strncmp(cmds->uc_text, "min-notch-shear", 9) == 0) {
 	seds->notch_shear = (cmdq++)->uc_v.us_v_float;
+	g_string_append_printf
+	  (gs_complaints, "min-notch-shear has no effect in soloiv\n");
     }
     else if(strncmp(cmds->uc_text, "notch-max", 9) == 0) {
 	seds->notch_max = (cmdq++)->uc_v.us_v_float;
+	g_string_append_printf
+	  (gs_complaints, "notch-max has no effect in soloiv\n");
     }
     else if(strncmp(cmds->uc_text, "offset-for-radial-shear", 9) == 0) {
 	seds->gate_diff_interval = (cmdq++)->uc_v.us_v_int;
