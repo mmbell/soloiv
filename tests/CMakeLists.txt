@@ -383,9 +383,11 @@ if(SOLOIV_IO_BACKEND STREQUAL "radx")
     soloiv_add_i25_variant(test_edit_metadata_preserved airborne_cf2 airborne/cf2)
     soloiv_add_i25_variant(test_edit_metadata_preserved ship_cf1 ship/cf1)
 
-    # A Do It whose write fails (read-only directory) must say so, leave the
-    # file as it was, and leave no undo entry behind.
+    # A Do It whose write fails (read-only directory) or that would replace
+    # a read-only file must say so, leave the file as it was, and leave no
+    # undo entry behind.
     soloiv_add_i25_test(test_edit_write_fails)                  # default: rodir
+    soloiv_add_i25_variant(test_edit_write_fails rofile rofile)
 
     # Two files with the same time in one directory: the editor's input pick
     # (dd_sweepfile_list_v3) and the display's (d_mddir_file_info_v3) agree.

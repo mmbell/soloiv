@@ -17,6 +17,7 @@
 #include <ctype.h>
 #include <math.h>
 #include <time.h>
+#include <unistd.h>         /* access */
 
 #include <dorade_headers.h>   /* umbrella: dd_defines.h + dd_general_info.h ... */
 #include "dd_files.h"
@@ -890,7 +891,15 @@ int rio_write_sweep_end(struct dd_general_info *dgi)
   else
     snprintf(path, sizeof(path), "%s", st->path);
 
-  {
+  if (access(path, F_OK) == 0 && access(path, W_OK) != 0) {
+    /* The Radx writers write a temp file and rename it over the target,
+     * which succeeds for a read-only file in a writable directory: refuse
+     * rather than replace a file the user made read-only. */
+    snprintf(rio_error, sizeof(rio_error),
+             "%s: the file is read-only; not replaced", path);
+    fprintf(stderr, "rio_write_sweep_end: %s\n", rio_error);
+    rc = -1;
+  } else {
     char err[768];
     rc = rio_vol_write_inplace(st->vol, path, st->swp_index, err,
                                (int) sizeof(err));
