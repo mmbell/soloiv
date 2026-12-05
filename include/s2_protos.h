@@ -346,6 +346,8 @@ void ddfn_ptr_list(struct dd_file_name_v3 *this, int list_type);
 void ddfn_push_spair(struct dd_file_name_v3 *ddfns);
 struct dd_file_name_v3 *ddfn_search(int dir_num, int radar_num, double d_target_time, int req_type, int version);
 void ddfn_sort_insert(struct dd_radar_name_info_v3 *rni, struct dd_file_name_v3 *ddfn);
+int ddfn_resolve_version(int version);
+struct dd_file_name_v3 *ddfn_version_pick(struct dd_file_name_v3 *this, int version);
 double ddfn_time(struct dd_file_name_v3 *ddfn);
 int ddfnp_list(int dir_num, int radar_num, int list_type);
 int ddir_files_v3(int dir_num, char *dir);

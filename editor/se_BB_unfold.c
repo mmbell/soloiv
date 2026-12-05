@@ -152,6 +152,14 @@ int se_ac_surface_tweak(int arg, struct ui_command *cmds)
     half_vbw = .5 * bmwidth;
 
     alt = (asib->altitude_agl)*1000.;
+    if (dgi->rio_agl_missing && seds->sweep_ray_count == 1) {
+       /* the reader fell back to the MSL altitude (as soloii does) */
+       /* TODO: settle the wording of this complaint */
+       g_string_append_printf
+	 (gs_complaints,
+	  "%s: no altitude above ground level in %s; using altitude MSL\n",
+	  cmds->uc_text, dgi->sweep_file_name);
+    }
     max_range = dds->celvc->dist_cells[dgi->clip_gate];
     elev = dds->ra->elevation;
 

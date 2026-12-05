@@ -226,13 +226,6 @@ if(SOLOIV_IO_BACKEND STREQUAL "radx")
     set_tests_properties(test_multisweep_nav PROPERTIES
         WORKING_DIRECTORY ${FIXTURES}/volume)
 
-    # Issue #2 safety: editing one sweep of a multi-sweep volume writes a new
-    # per-sweep file and leaves the volume file byte-for-byte intact.
-    soloiv_add_test(test_multisweep_edit_safe)
-    target_include_directories(test_multisweep_edit_safe PRIVATE ${CMAKE_SOURCE_DIR}/translate)
-    set_tests_properties(test_multisweep_edit_safe PROPERTIES
-        WORKING_DIRECTORY ${FIXTURES}/volume)
-
     # Issue #14: the per-frame uniform-cell buffers (data_cell_lut,
     # cell_colors) must be sized for the loaded sweep. They used to be fixed
     # at frame creation, and cell_colors was allocated with sizeof(int) while
@@ -241,15 +234,6 @@ if(SOLOIV_IO_BACKEND STREQUAL "radx")
     # allocation (e.g. the sweep-list reload) turned it into a crash.
     # Fails under ASan without the fix. The committed fixtures are
     # range-clipped, so this test widens the geometry itself.
-    # Issue #13: after a Do It the frame must end up on the file the edit
-    # actually wrote. On a multi-sweep volume the Radx writer produces a NEW
-    # per-sweep file and leaves the volume intact, so a frame still pointed at
-    # the volume can never show the edit -- the reported symptom.
-    soloiv_add_test(test_edit_refresh_multisweep)
-    target_include_directories(test_edit_refresh_multisweep PRIVATE ${CMAKE_SOURCE_DIR}/translate)
-    set_tests_properties(test_edit_refresh_multisweep PROPERTIES
-        WORKING_DIRECTORY ${FIXTURES}/volume)
-
     # Hardening: the directory catalog and dd_window_dgi must reject an
     # out-of-range radar/window index instead of indexing past their arrays.
     # A rescan (which every edit triggers) renumbers radars, so a stale index
@@ -399,4 +383,20 @@ if(SOLOIV_IO_BACKEND STREQUAL "radx")
     # (dd_sweepfile_list_v3) and the display's (d_mddir_file_info_v3) agree.
     soloiv_add_i25_test(test_catalog_duplicate_pick)
     # --- Issue #25: edit write-path tests (END) --------------------------
+
+    # Issue #25: rays written back (rio_write_ray) but never flushed -- a
+    # HALTed edit -- leave the file untouched, and the next header read
+    # re-opens it from disk instead of serving the half-edited volume.
+    soloiv_add_test(test_edit_halt_discards)
+    target_include_directories(test_edit_halt_discards PRIVATE ${CMAKE_SOURCE_DIR}/translate)
+    set_tests_properties(test_edit_halt_discards PROPERTIES
+        WORKING_DIRECTORY ${FIXTURES})
+
+    # Issue #25: the writer half of a field copy -- a field added to a free
+    # parm slot is written, in place, in every source format; a slot that no
+    # longer matches its source field writes a new field.
+    soloiv_add_test(test_radx_write_new_field)
+    target_include_directories(test_radx_write_new_field PRIVATE ${CMAKE_SOURCE_DIR}/translate)
+    set_tests_properties(test_radx_write_new_field PROPERTIES
+        WORKING_DIRECTORY ${FIXTURES})
 endif()

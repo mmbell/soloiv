@@ -222,7 +222,8 @@ void dd_flush(int flush_radar_num)
      * sweep and close the file
      */
     int ii, jj, nn;
-    char str[256];
+    /* dir: a directory_name (88) plus '/'; str/str2: dir + a file name */
+    char dir[128], str[256], str2[256];
     struct dd_input_sweepfiles_v3 *dis;
     struct dd_general_info *dgi;
     struct dds_structs *dds;
@@ -312,23 +313,43 @@ void dd_flush(int flush_radar_num)
 	    dd_close( dgi->sweep_fid );
 	    sizeof_prev_file = sswb->sizeof_file;
 	    dgi->sweep_fid = 0;
-	    if(dis->editing) {
-	      slash_path(str, dgi->directory_name);
-	      strcat(str, dgi->orig_sweep_file_name );
-	      dd_unlink(str);
-      
+	    slash_path(dir, dgi->directory_name);
+	    if(dis->editing && dis->usi_top &&
+	       !dis->usi_top->new_version_flag &&
+	       *dgi->orig_sweep_file_name) {
+	      /* An in-place edit: the ".tmp" file replaces the original
+	       * under the original name in one atomic rename -- the
+	       * original is never unlinked first, so an interrupted flush
+	       * cannot lose the sweep, and the name (version, fixed angle,
+	       * qualifiers) is exactly what it was. */
+	      snprintf(str, sizeof(str), "%s%s", dir, dgi->sweep_file_name);
+	      snprintf(str2, sizeof(str2), "%s%s", dir
+		       , dgi->orig_sweep_file_name);
+	      if(dd_output_flag(EMPTY_FLAG) && rename(str, str2) != 0) {
+		printf("Unable to rename %s to %s\n", str, str2);
+	      }
+	      snprintf(dgi->swp_que->file_name
+		       , sizeof(dgi->swp_que->file_name), "%s"
+		       , dgi->orig_sweep_file_name);
 	    }
-	    /*
-	     * rename the sweepfile by removing the ".tmp" suffix
-	     */
-	    dd_rename_swp_file(dgi);
+	    else {
+	      if(dis->editing) {
+		snprintf(str, sizeof(str), "%s%s", dir
+			 , dgi->orig_sweep_file_name);
+		dd_unlink(str);
+	      }
+	      /*
+	       * rename the sweepfile by removing the ".tmp" suffix
+	       */
+	      dd_rename_swp_file(dgi);
+	    }
 	}
 	else if(dgi->sweep_fid) { /* too short...zap it */
 	    dd_close( dgi->sweep_fid );
 	    dgi->sweep_fid = 0;
 	    dd_rotang_table(dgi, RESET);
-	    slash_path(str, dgi->directory_name);
-	    strcat(str, dgi->sweep_file_name);
+	    slash_path(dir, dgi->directory_name);
+	    snprintf(str, sizeof(str), "%s%s", dir, dgi->sweep_file_name);
 	    dd_unlink(str);
 	}
 
