@@ -310,4 +310,59 @@ if(SOLOIV_IO_BACKEND STREQUAL "radx")
     soloiv_add_test(test_examine_commit_reload)
     set_tests_properties(test_examine_commit_reload PROPERTIES
         WORKING_DIRECTORY ${FIXTURES}/airborne/cf2)
+
+    # --- Issue #25: edit write-path tests (BEGIN) ------------------------
+    # They pin the DESIRED behaviour: an edit overwrites the original sweep
+    # file in place (same name, same format, all metadata kept) and a copied
+    # field shows up. Each drives the real Editor widget ("OK Do It!") on a
+    # private copy of a fixture; main() stages the copy and chdirs into it.
+    # Variants of one executable run with a fixture-name argument.
+    function(soloiv_add_i25_test name)
+        soloiv_add_test(${name})
+        target_include_directories(${name} PRIVATE ${CMAKE_SOURCE_DIR}/translate)
+        set_tests_properties(${name} PROPERTIES WORKING_DIRECTORY ${FIXTURES})
+    endfunction()
+    function(soloiv_add_i25_variant name suffix)
+        add_test(NAME ${name}_${suffix} COMMAND ${name} ${ARGN})
+        set_tests_properties(${name}_${suffix} PROPERTIES
+            TIMEOUT 60 WORKING_DIRECTORY ${FIXTURES})
+    endfunction()
+
+    # Two Do Its in a row: the first must survive the second.
+    soloiv_add_i25_test(test_edit_sequential_preserved)         # default: cf1
+    soloiv_add_i25_variant(test_edit_sequential_preserved cf2 cf2)
+    soloiv_add_i25_variant(test_edit_sequential_preserved dorade dorade)
+
+    # Field copy: NEWF is written and listed; "Z" must not match "ZDR";
+    # a 10-character destination name must not crash.
+    soloiv_add_i25_test(test_edit_copy_field)                   # default: cf1
+    soloiv_add_i25_variant(test_edit_copy_field cf2 cf2)
+
+    # Multi-sweep volume: an edit rewrites the volume in place (one file,
+    # 14 sweeps, only the edited sweep changes). Replaces
+    # test_multisweep_edit_safe and test_edit_refresh_multisweep, which pin
+    # the old per-sweep-file behaviour and must be deleted with the fix.
+    soloiv_add_i25_test(test_edit_volume_inplace)
+
+    # DORADE: the original swp.*_v<NNN> is edited in place (no "_v-9999"
+    # file), through the Radx path and through SOLOIV_DORADE_LEGACY=1.
+    soloiv_add_i25_test(test_edit_dorade_inplace)               # default: ground
+    soloiv_add_i25_variant(test_edit_dorade_inplace airborne airborne)
+    soloiv_add_i25_variant(test_edit_dorade_inplace legacy)
+    set_tests_properties(test_edit_dorade_inplace_legacy PROPERTIES
+        ENVIRONMENT "SOLOIV_DORADE_LEGACY=1")
+    soloiv_add_i25_variant(test_edit_dorade_inplace airborne_legacy airborne)
+    set_tests_properties(test_edit_dorade_inplace_airborne_legacy PROPERTIES
+        ENVIRONMENT "SOLOIV_DORADE_LEGACY=1")
+
+    # Metadata: per-ray nyquist/wind/altitude_agl, beam widths, correction
+    # factors, the field list (long names too), unedited data bit-exact.
+    soloiv_add_i25_test(test_edit_metadata_preserved)           # default: airborne/cf1
+    soloiv_add_i25_variant(test_edit_metadata_preserved airborne_cf2 airborne/cf2)
+    soloiv_add_i25_variant(test_edit_metadata_preserved ship_cf1 ship/cf1)
+
+    # Two files with the same time in one directory: the editor's input pick
+    # (dd_sweepfile_list_v3) and the display's (d_mddir_file_info_v3) agree.
+    soloiv_add_i25_test(test_catalog_duplicate_pick)
+    # --- Issue #25: edit write-path tests (END) --------------------------
 endif()
