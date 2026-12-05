@@ -75,8 +75,9 @@ struct rio_state {
 };
 
 /* What the last rio_write_sweep_end has to tell the user (see radar_io.h). */
-static char rio_notice[512];
-static char rio_error[1024];
+/* sized for the longest message: a 1 KiB path plus the field list */
+static char rio_notice[1536];
+static char rio_error[2048];
 
 static struct rio_state *rio_get_state(struct dd_general_info *dgi)
 {

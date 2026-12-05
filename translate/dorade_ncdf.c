@@ -666,7 +666,10 @@ void produce_ncdf(struct dd_general_info *dgi, int finish)
 
 static void ncdf_finish(struct ncdf_production *ncp)
 {
-  char str[2*DGI_PATH_LEN], str2[2*DGI_PATH_LEN], dir[DGI_PATH_LEN+2], *aa, ii;
+  char dir[DGI_PATH_LEN+2], *aa, ii;
+  /* big enough for every piece at its maximum, so nothing is cut short */
+  char str[sizeof(dir) + sizeof(ncs->prefix) + sizeof(ncp->filename)];
+  char str2[sizeof(dir) + sizeof(ncp->filename)];
 
   if( ncp->ray_count < 1 )
     { return; }
