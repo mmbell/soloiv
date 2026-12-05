@@ -255,6 +255,46 @@ void widen_field(RioVol *h, const std::string &name, Radx::DataType_t wide)
     fm.missing_int = 0;
   }
 }
+/* The scale DoradeRadxFile writes a field with (its _getScale, private in
+ * libRadx: chosen from the name, bias always 0, always 16-bit). */
+double dorade_write_scale(const std::string &name)
+{
+  std::string lc;
+  for (char c : name) lc += (char) tolower((unsigned char) c);
+  if (lc.find("rho") != std::string::npos) return 0.0001;
+  if (lc.find("ncp") != std::string::npos) return 0.0001;
+  if (lc.find("sqi") != std::string::npos) return 0.0001;
+  if (lc.find("kdp") != std::string::npos) return 0.001;
+  if (lc.find("phi") != std::string::npos) return 0.02;
+  return 0.01;
+}
+
+/* The Radx DORADE writer re-packs every field at dorade_write_scale and
+ * replaces the original file, so writing is lossless only if each field is
+ * already stored exactly that way. Returns false (with the reason in `why`)
+ * for the first field that is not. */
+bool dorade_rewrite_lossless(const RioVol *h, std::string &why)
+{
+  for (const RioField &fm : h->fieldMeta) {
+    if (fm.data_type < 0) continue;
+    const double ws = dorade_write_scale(fm.name);
+    const bool si16 = fm.data_type == (int) Radx::SI16;
+    const bool same_scale = std::fabs(fm.scale - ws) <= 1e-6 * ws;
+    const bool no_bias = std::fabs(fm.offset) <= 1e-9;
+    if (si16 && same_scale && no_bias) continue;
+    char buf[512];
+    snprintf(buf, sizeof(buf),
+             "field %s is stored as %s scale %g bias %g, but the Radx DORADE "
+             "writer would store it as 16-bit scale %g bias 0, changing "
+             "data in the file; not replaced. To edit this file with the "
+             "native DORADE writer, run soloiv with SOLOIV_DORADE_LEGACY=1",
+             fm.name, si16 ? "16-bit" : "non-16-bit", fm.scale, fm.offset,
+             ws);
+    why = buf;
+    return false;
+  }
+  return true;
+}
 } // namespace
 
 extern "C" {
@@ -744,6 +784,14 @@ int rio_vol_write_inplace(RioVolH vh, const char *path, int sweep_idx,
     RioVol *h = static_cast<RioVol *>(vh);
     if (h->spent) return -1;
     if (h->fileFormat == RIO_WFMT_UNKNOWN) return -1;
+    if (h->fileFormat == RIO_WFMT_DORADE) {
+      std::string why;
+      if (!dorade_rewrite_lossless(h, why)) {
+        fprintf(stderr, "rio_vol_write_inplace: %s\n", why.c_str());
+        if (err && errcap > 0) copy_str(err, (size_t) errcap, why);
+        return -1;
+      }
+    }
     RadxVol &v = h->vol;
     const std::vector<RadxSweep *> &sweeps = v.getSweeps();
     if (sweep_idx < 0 || sweep_idx >= (int)sweeps.size()) return -1;

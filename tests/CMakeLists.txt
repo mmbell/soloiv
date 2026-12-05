@@ -377,6 +377,10 @@ if(SOLOIV_IO_BACKEND STREQUAL "radx")
     set_tests_properties(test_edit_dorade_inplace_airborne_legacy PROPERTIES
         ENVIRONMENT "SOLOIV_DORADE_LEGACY=1")
 
+    # DORADE via Radx re-packs every field at a name-based scale; an in-place
+    # edit must refuse (file unchanged, message) when that would change a field.
+    soloiv_add_i25_test(test_edit_dorade_scale_guard)
+
     # Metadata: per-ray nyquist/wind/altitude_agl, beam widths, correction
     # factors, the field list (long names too), unedited data bit-exact.
     soloiv_add_i25_test(test_edit_metadata_preserved)           # default: airborne/cf1
