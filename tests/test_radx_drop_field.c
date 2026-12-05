@@ -20,7 +20,9 @@
  * The wedge check is the real regression: the reported "chunk" was an airborne
  * sweep whose primary_axis was not written, so on reopen it was misclassified
  * RHI instead of AIR and dd_rotation_angle plotted every beam from elevation,
- * collapsing the display into a ~220-degree void. See rio_wvol_set_meta.
+ * collapsing the display into a ~220-degree void. (The writer now puts the
+ * edited source volume back as read -- rio_vol_write_inplace -- so the
+ * primary axis, like all other metadata, is kept.)
  *
  * cwd = tests/fixtures/ground.
  */

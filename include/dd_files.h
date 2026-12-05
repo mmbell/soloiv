@@ -45,6 +45,10 @@ struct dd_file_name_v2 {
     short milliseconds;
 };
 
+/* Capacity of a sweep file name filled by ddfn_file_name(): the frame's
+ * (solo_sweep_file) and the editor's (usi) file name fields. */
+# define DDFN_NAME_SIZE 128
+
 struct dd_file_name_v3 {
     double time;
     struct dd_file_name_v3 *last;
@@ -65,8 +69,9 @@ struct dd_file_name_v3 {
     char comment[88];
     /* Actual on-disk filename when it does NOT follow the DORADE swp.*
      * convention (e.g. CfRadial cfrad2.*.nc). Empty for DORADE, where the
-     * name is reconstructed from the fields above. */
-    char raw_name[96];
+     * name is reconstructed from the fields above. As long as the frame's
+     * and the editor's file name fields (128), which it is copied into. */
+    char raw_name[DDFN_NAME_SIZE];
 };
 
 # endif

@@ -743,7 +743,7 @@ struct ts_sweep_info {
     int dir_num;
     int ray_count;
     char directory[128];
-    char filename[88];
+    char filename[128];
 };
 /* c------------------------------------------------------------------------ */
  

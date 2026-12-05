@@ -14,6 +14,8 @@
 add_library(soloiv_test_support STATIC
     test_app_runner.c
     widget_walker.c
+    edit_cmd_helpers.c
+    nc_oracle.c
 )
 
 target_include_directories(soloiv_test_support PUBLIC
@@ -114,6 +116,7 @@ set_tests_properties(test_window_file_corrupt PROPERTIES
 # buffers; a zero/tiny range used to loop forever past the end, and huge
 # values overran it. Pure editor-code test (no GUI): a hang is a failure.
 soloiv_add_test(test_histogram_output)
+soloiv_add_test(test_crackers_bounds)
 set_tests_properties(test_histogram_output PROPERTIES TIMEOUT 30)
 
 # These GUI tests open data-dependent widgets, so they need a loaded sweep:
@@ -223,13 +226,6 @@ if(SOLOIV_IO_BACKEND STREQUAL "radx")
     set_tests_properties(test_multisweep_nav PROPERTIES
         WORKING_DIRECTORY ${FIXTURES}/volume)
 
-    # Issue #2 safety: editing one sweep of a multi-sweep volume writes a new
-    # per-sweep file and leaves the volume file byte-for-byte intact.
-    soloiv_add_test(test_multisweep_edit_safe)
-    target_include_directories(test_multisweep_edit_safe PRIVATE ${CMAKE_SOURCE_DIR}/translate)
-    set_tests_properties(test_multisweep_edit_safe PROPERTIES
-        WORKING_DIRECTORY ${FIXTURES}/volume)
-
     # Issue #14: the per-frame uniform-cell buffers (data_cell_lut,
     # cell_colors) must be sized for the loaded sweep. They used to be fixed
     # at frame creation, and cell_colors was allocated with sizeof(int) while
@@ -238,15 +234,6 @@ if(SOLOIV_IO_BACKEND STREQUAL "radx")
     # allocation (e.g. the sweep-list reload) turned it into a crash.
     # Fails under ASan without the fix. The committed fixtures are
     # range-clipped, so this test widens the geometry itself.
-    # Issue #13: after a Do It the frame must end up on the file the edit
-    # actually wrote. On a multi-sweep volume the Radx writer produces a NEW
-    # per-sweep file and leaves the volume intact, so a frame still pointed at
-    # the volume can never show the edit -- the reported symptom.
-    soloiv_add_test(test_edit_refresh_multisweep)
-    target_include_directories(test_edit_refresh_multisweep PRIVATE ${CMAKE_SOURCE_DIR}/translate)
-    set_tests_properties(test_edit_refresh_multisweep PROPERTIES
-        WORKING_DIRECTORY ${FIXTURES}/volume)
-
     # Hardening: the directory catalog and dd_window_dgi must reject an
     # out-of-range radar/window index instead of indexing past their arrays.
     # A rescan (which every edit triggers) renumbers radars, so a stale index
@@ -304,10 +291,146 @@ if(SOLOIV_IO_BACKEND STREQUAL "radx")
     set_tests_properties(test_remove_ring_last_gate PROPERTIES
         WORKING_DIRECTORY ${FIXTURES}/airborne/cf2)
 
+    # Issue #25: the Radx read path must fill airborne georeference fields
+    # (AGL, winds, change rates), beam widths and correction factors, and
+    # map Radx's -9999 missing value to soloii's -999.
+    soloiv_add_test(test_radx_airborne_georef)
+    set_tests_properties(test_radx_airborne_georef PROPERTIES
+        WORKING_DIRECTORY ${FIXTURES})
+
+    # Issue #25: remove-surface on a downward airborne ray removes from the
+    # ground-intersection gate (using the file's AGL and beam width), not from
+    # gate 0; an upward ray is left alone.
+    soloiv_add_test(test_remove_surface_airborne)
+    set_tests_properties(test_remove_surface_airborne PROPERTIES
+        WORKING_DIRECTORY ${FIXTURES})
+
+    # Issue #25: with no AGL in the file, remove-surface falls back to the MSL
+    # altitude and tells the user so, once.
+    soloiv_add_test(test_remove_surface_no_agl)
+
+    # Issue #25: one-time settings ("a-speckle is 5", ...) must take effect
+    # whether typed in full or as an unambiguous abbreviation.
+    soloiv_add_test(test_one_time_settings)
+    set_tests_properties(test_one_time_settings PROPERTIES
+        WORKING_DIRECTORY ${FIXTURES})
+
+    # Issue #25: command-box validation. A per-ray command in the one-time
+    # box is rejected; an empty for-each-ray box still applies one-time
+    # settings. (cwd is irrelevant: the test makes a private fixture copy.)
+    soloiv_add_test(test_cmd_box_validation)
+
+    # Issue #25: keywords with no command template (omit-source-file-info,
+    # radar-names, version, ...) must not crash the interpreter.
+    soloiv_add_test(test_cmd_no_template)
+    set_tests_properties(test_cmd_no_template PROPERTIES
+        WORKING_DIRECTORY ${FIXTURES})
+
     # An Examine edit must survive Apply Edits. The commit rewrote the sweep
     # file in place but the refresh re-read it through the stale rio cache,
     # so the deleted points came back.
     soloiv_add_test(test_examine_commit_reload)
     set_tests_properties(test_examine_commit_reload PROPERTIES
         WORKING_DIRECTORY ${FIXTURES}/airborne/cf2)
+
+    # --- Issue #25: edit write-path tests (BEGIN) ------------------------
+    # They pin the DESIRED behaviour: an edit overwrites the original sweep
+    # file in place (same name, same format, all metadata kept) and a copied
+    # field shows up. Each drives the real Editor widget ("OK Do It!") on a
+    # private copy of a fixture; main() stages the copy and chdirs into it.
+    # Variants of one executable run with a fixture-name argument.
+    function(soloiv_add_i25_test name)
+        soloiv_add_test(${name})
+        target_include_directories(${name} PRIVATE ${CMAKE_SOURCE_DIR}/translate)
+        set_tests_properties(${name} PROPERTIES WORKING_DIRECTORY ${FIXTURES})
+    endfunction()
+    function(soloiv_add_i25_variant name suffix)
+        add_test(NAME ${name}_${suffix} COMMAND ${name} ${ARGN})
+        set_tests_properties(${name}_${suffix} PROPERTIES
+            TIMEOUT 60 WORKING_DIRECTORY ${FIXTURES})
+    endfunction()
+
+    # Two Do Its in a row: the first must survive the second.
+    soloiv_add_i25_test(test_edit_sequential_preserved)         # default: cf1
+    soloiv_add_i25_variant(test_edit_sequential_preserved cf2 cf2)
+    soloiv_add_i25_variant(test_edit_sequential_preserved dorade dorade)
+
+    # Field copy: NEWF is written and listed; "Z" must not match "ZDR";
+    # a 10-character destination name must not crash.
+    soloiv_add_i25_test(test_edit_copy_field)                   # default: cf1
+    soloiv_add_i25_variant(test_edit_copy_field cf2 cf2)
+
+    # Multi-sweep volume: an edit rewrites the volume in place (one file,
+    # 14 sweeps, only the edited sweep changes). Replaces
+    # test_multisweep_edit_safe and test_edit_refresh_multisweep, which pin
+    # the old per-sweep-file behaviour and must be deleted with the fix.
+    soloiv_add_i25_test(test_edit_volume_inplace)
+
+    # DORADE: the original swp.*_v<NNN> is edited in place (no "_v-9999"
+    # file), through the Radx path and through SOLOIV_DORADE_LEGACY=1.
+    soloiv_add_i25_test(test_edit_dorade_inplace)               # default: ground
+    soloiv_add_i25_variant(test_edit_dorade_inplace airborne airborne)
+    soloiv_add_i25_variant(test_edit_dorade_inplace legacy)
+    set_tests_properties(test_edit_dorade_inplace_legacy PROPERTIES
+        ENVIRONMENT "SOLOIV_DORADE_LEGACY=1")
+    soloiv_add_i25_variant(test_edit_dorade_inplace airborne_legacy airborne)
+    set_tests_properties(test_edit_dorade_inplace_airborne_legacy PROPERTIES
+        ENVIRONMENT "SOLOIV_DORADE_LEGACY=1")
+
+    # DORADE via Radx re-packs every field at a name-based scale; an in-place
+    # edit must refuse (file unchanged, message) when that would change a field.
+    soloiv_add_i25_test(test_edit_dorade_scale_guard)
+
+    # Metadata: per-ray nyquist/wind/altitude_agl, beam widths, correction
+    # factors, the field list (long names too), unedited data bit-exact.
+    soloiv_add_i25_test(test_edit_metadata_preserved)           # default: airborne/cf1
+    soloiv_add_i25_variant(test_edit_metadata_preserved airborne_cf2 airborne/cf2)
+    soloiv_add_i25_variant(test_edit_metadata_preserved ship_cf1 ship/cf1)
+
+    # A Do It whose write fails (read-only directory) or that would replace
+    # a read-only file must say so, leave the file as it was, and leave no
+    # undo entry behind.
+    soloiv_add_i25_test(test_edit_write_fails)                  # default: rodir
+    soloiv_add_i25_variant(test_edit_write_fails rofile rofile)
+
+    # A 110-character file name in a 115-character directory path: loads,
+    # edits in place, re-reads; the dgi path fields hold them in bounds.
+    soloiv_add_i25_test(test_edit_long_path)
+
+    # Two files with the same time in one directory: the editor's input pick
+    # (dd_sweepfile_list_v3) and the display's (d_mddir_file_info_v3) agree.
+    soloiv_add_i25_test(test_catalog_duplicate_pick)
+    # --- Issue #25: edit write-path tests (END) --------------------------
+
+    # Issue #25: rays written back (rio_write_ray) but never flushed -- a
+    # HALTed edit -- leave the file untouched, and the next header read
+    # re-opens it from disk instead of serving the half-edited volume.
+    soloiv_add_test(test_edit_halt_discards)
+    target_include_directories(test_edit_halt_discards PRIVATE ${CMAKE_SOURCE_DIR}/translate)
+    set_tests_properties(test_edit_halt_discards PROPERTIES
+        WORKING_DIRECTORY ${FIXTURES})
+
+    # Issue #25: the writer half of a field copy -- a field added to a free
+    # parm slot is written, in place, in every source format; a slot that no
+    # longer matches its source field writes a new field.
+    soloiv_add_test(test_radx_write_new_field)
+    target_include_directories(test_radx_write_new_field PRIVATE ${CMAKE_SOURCE_DIR}/translate)
+    set_tests_properties(test_radx_write_new_field PROPERTIES
+        WORKING_DIRECTORY ${FIXTURES})
+
+    # Edge cases of the read-modify-write path, on synthetic files built
+    # with libRadx (radx_fixture_maker.cc). One case per variant; the
+    # default case is "gates".
+    target_sources(soloiv_test_support PRIVATE radx_fixture_maker.cc)
+    set_source_files_properties(radx_fixture_maker.cc PROPERTIES
+        COMPILE_OPTIONS "-std=c++17")
+    soloiv_add_test(test_radx_write_edges)
+    target_include_directories(test_radx_write_edges PRIVATE ${CMAKE_SOURCE_DIR}/translate)
+    set_tests_properties(test_radx_write_edges PROPERTIES
+        WORKING_DIRECTORY ${FIXTURES})
+    foreach(c si08 absent longname)
+        add_test(NAME test_radx_write_edges_${c} COMMAND test_radx_write_edges ${c})
+        set_tests_properties(test_radx_write_edges_${c} PROPERTIES
+            TIMEOUT 60 WORKING_DIRECTORY ${FIXTURES})
+    endforeach()
 endif()

@@ -28,6 +28,11 @@ struct unique_sweepfile_info_v3 {
     char radar_name[12];
     struct dd_file_name_v3 **final_swp_list;
     struct cfac_wrap *first_cfac;
+    /* The sweep an edit pass targets within a multi-sweep volume: when the
+     * editor opens the file named edit_file it reads sweep edit_sweep of it
+     * (the one the lead frame shows). Set by se_set_edit_target. */
+    char edit_file[128];
+    int edit_sweep;
 };
 
 struct dd_input_sweepfiles_v3 {

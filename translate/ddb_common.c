@@ -1152,7 +1152,7 @@ struct dd_general_info *dd_ini(int rn, char *radar_name)
     dgi->radar_num = rn;
     str_terminate(dgi->radar_name, radar_name, 8 );
     if((a=get_tagged_string("DORADE_DIR")))
-	  slash_path(dgi->directory_name, a);
+	  slash_path_n(dgi->directory_name, sizeof(dgi->directory_name), a);
     difs = dd_return_difs_ptr();
     dgi->compression_scheme = difs->compression_scheme;
     dgi->disk_output = dd_output_flag(EMPTY_FLAG);

@@ -153,7 +153,7 @@ static EditData *edata;
 # define SE_UNDO_DEPTH 32
 
 struct se_undo_entry {
-  char orig_path[256];      /* the sweep file that was edited */
+  char orig_path[768];      /* the sweep file that was edited */
   char backup_path[512];    /* our private byte copy of its pre-edit state */
 };
 
@@ -181,23 +181,39 @@ static gboolean se_undo_copy_file (const char *src, const char *dst)
   return TRUE;
 }
 
-/* Build the on-disk path of the sweep file the given frame is editing. */
+/* Build the on-disk path of the sweep file the given frame is editing: the
+ * file the frame's LEAD sweep shows -- the one the editor resolves and
+ * rewrites (se_set_sfic_from_frame / se_dump_sfic_widget work from the lead
+ * sweep) -- not whatever the frame's dgi last happened to read. FALSE if the
+ * path does not fit (never silently truncate it). */
 static gboolean se_undo_frame_path (guint frame_num, char *out, gsize cap)
 {
-  struct dd_general_info *dgi;
+  WW_PTR wwptr = solo_return_wwptr (frame_num);
+  struct solo_sweep_file *sw;
+  const char *dir;
+  int nn;
 
-  dgi = dd_window_dgi (frame_num);
-  if (!dgi || !dgi->sweep_file_name[0])
+  if (!wwptr)
     return FALSE;
-  g_snprintf (out, cap, "%s%s", dgi->directory_name, dgi->sweep_file_name);
-  return TRUE;
+  if (wwptr->lead_sweep)
+    wwptr = wwptr->lead_sweep;
+  if (!wwptr->sweep)
+    return FALSE;
+  sw = wwptr->sweep;
+  if (!sw->file_name[0])
+    return FALSE;
+  dir = sw->directory_name;
+  nn = g_snprintf (out, cap, "%s%s%s", dir,
+                   (*dir && dir[strlen (dir) - 1] != '/') ? "/" : "",
+                   sw->file_name);
+  return nn > 0 && (gsize) nn < cap;
 }
 
 /* Snapshot the frame's current sweep file onto the undo stack.
  * Returns TRUE if a snapshot was taken. (Non-static: exercised by tests.) */
 gboolean se_undo_push (guint frame_num)
 {
-  char path[256];
+  char path[768];
   struct se_undo_entry *e;
 
   if (!se_undo_frame_path (frame_num, path, sizeof(path)))
@@ -231,30 +247,22 @@ gboolean se_undo_push (guint frame_num)
 }
 
 /* c---------------------------------------------------------------------- */
-/* Post-edit refresh support (issue #13)
+/* Post-edit refresh support (issues #13, #25)
  *
- * Three things have to happen after a modifying "Do It" or an Undo before the
- * frame shows the new data:
+ * An edit rewrites the sweep file IN PLACE: the Radx writer puts the edited
+ * volume (a whole multi-sweep CfRadial volume included) back over the file it
+ * was read from, under the same name and in the same format, and the legacy
+ * DORADE writer renames its output over the original. The frame therefore
+ * keeps pointing at the right file -- and, for a volume, at the right sweep
+ * (solo_nab_next_file keeps the sweep index on a replot of the same file).
  *
- *  1. The frame has to be looking at the file the edit actually wrote. For a
- *     single-sweep CfRadial file that is the same name, but the Radx writer
- *     derives its output name from the written sweep's own start/end times, so
- *     editing a sweep of a MULTI-SWEEP volume produces a new per-sweep file
- *     and leaves the volume untouched (deliberately -- see
- *     tests/test_multisweep_edit_safe.c). A frame still pointed at the volume
- *     can never show the edit, no matter how much cache is dropped. That is
- *     the reported symptom: the edit is only visible after picking the new
- *     file out of the Sweepfiles list by hand.
- *
- *  2. Every dgi that the replot will read through has to drop its cached
- *     volume -- the rio reader keys its cache on the file path, and an
- *     in-place edit reuses the path. displayq() re-reads and renders through
- *     the LEAD frame of the lockstep set, not necessarily the frame the Do It
- *     was pressed in.
- *
- *  3. The editor's own dgi (SE_FRAME) has to drop its cache too, or the next
- *     Do It reads the pre-edit volume and writes it back over this edit --
- *     chained commands silently do not stack.
+ * What does have to happen after a modifying "Do It" or an Undo is that every
+ * dgi the replot reads through drops its cached volume: the rio reader keys
+ * its cache on the file path, and an in-place edit reuses the path.
+ * displayq() re-reads and renders through the LEAD frame of the lockstep set,
+ * not necessarily the frame the Do It was pressed in. (The editor's own dgi,
+ * SE_FRAME, drops its cache itself when it writes -- rio_write_sweep_end --
+ * so chained Do Its build on each other.)
  */
 
 # ifdef SOLOIV_IO_BACKEND_RADX
@@ -293,71 +301,6 @@ void se_invalidate_read_caches (unsigned int frame_num)
   }
 }
 
-/* Point frame_num at the file the edit just wrote, when that is not the file
- * the frame is already showing.
- *
- * The replot does not use wwptr->sweep->file_name directly -- solo_nab_next_file
- * re-resolves the file from wwptr->d_sweepfile_time_stamp via a TIME_NEAREST
- * catalog lookup. So the frame is re-pointed by moving its time stamp onto the
- * new file's catalog entry, after a rescan has picked the new file up.
- *
- * Returns TRUE if the frame was moved. */
-/* Non-static: exercised directly by tests, as se_undo_push is. */
-int se_point_frame_at_written (unsigned int frame_num)
-{
-  struct dd_general_info *dgi;
-  struct solo_edit_stuff *seds;
-  WW_PTR wwptr;
-  const char *written, *base;
-  char info[128], fname[128];
-  int ii, nswps = 0, ver = 0;
-  double dtime;
-
-  seds = return_sed_stuff ();
-  if (!seds)
-    return FALSE;
-  dgi = dd_window_dgi (seds->se_frame);   /* the edit writes through this */
-  if (!dgi || !rio_is_managed (dgi))
-    return FALSE;
-
-  written = rio_last_written_path (dgi);
-  if (!written || !*written)
-    return FALSE;
-  base = strrchr (written, '/');
-  base = base ? base + 1 : written;
-
-  wwptr = solo_return_wwptr (frame_num);
-  if (!wwptr || !wwptr->sweep)
-    return FALSE;
-  if (strcmp (base, wwptr->sweep->file_name) == 0)
-    return FALSE;                    /* edited in place; nothing to re-point */
-
-  /* Make the new file visible in the catalog before looking it up. */
-  ddir_rescan_urgent (frame_num);
-  if (mddir_file_list_v3 (frame_num, wwptr->sweep->directory_name) < 1)
-    return FALSE;
-  mddir_return_swp_list_v3 (frame_num, wwptr->sweep->radar_num, &nswps);
-
-  for (ii = 0; ii < nswps; ii++) {
-    dtime = ddfnp_list_entry (frame_num, wwptr->sweep->radar_num, ii,
-			      &ver, info, fname);
-    if (dtime == 0 || strcmp (fname, base) != 0)
-      continue;
-    /* Found the written sweep in the catalog: move the frame onto it. */
-    g_strlcpy (wwptr->sweep->file_name, fname, sizeof(wwptr->sweep->file_name));
-    g_strlcpy (wwptr->show_file_info, info, sizeof(wwptr->show_file_info));
-    wwptr->d_sweepfile_time_stamp = dtime;
-    wwptr->sweep->time_stamp = wwptr->sweep->start_time = dtime;
-    wwptr->sweep->stop_time = dtime;
-    wwptr->sweep->version_num = ver;
-    wwptr->sweep->changed = YES;
-    /* The written file holds exactly the one edited sweep. */
-    { struct dd_general_info *fdgi = dd_window_dgi (frame_num);
-      if (fdgi) fdgi->rio_req_sweep = 0; }
-    return TRUE;
-  }
-  return FALSE;
-}
 # endif /* SOLOIV_IO_BACKEND_RADX */
 
 /* c---------------------------------------------------------------------- */
@@ -605,11 +548,6 @@ void sii_edit_menu_cb ( GtkWidget *w, gpointer data )
 	{ se_undo_discard_top (); }
       if (seds->modified) {
 #ifdef SOLOIV_IO_BACKEND_RADX
-	/* Point the frame at the file the edit actually wrote. On a
-	 * multi-sweep volume that is a NEW per-sweep file, not the volume the
-	 * frame is showing, so without this the replot re-reads unedited data
-	 * however hard the caches are dropped (issue #13). */
-	se_point_frame_at_written (frame_num);
 	/* The rio reader caches the input volume keyed on file path, and an
 	 * in-place edit reuses the path. Drop the cache on every dgi the
 	 * replot reads through -- the lead frame and the lockstep set, not

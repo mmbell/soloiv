@@ -2069,6 +2069,18 @@ void dd_lidar_db(DGI_PTR dgi, int fnd, struct lidar_parameters *lps)
 }
 /* c------------------------------------------------------------------------ */
 
+/* The field counts are one past the highest field index in use (the
+ * slots below may have gaps), so a field in slot fn needs count >= fn+1.
+ */
+static void dd_note_field_index(DGI_PTR dgi, int fn)
+{
+    if( fn >= dgi->num_parms )
+	{ dgi->num_parms = fn+1; }
+    if( dgi->dds->radd && fn >= dgi->dds->radd->num_parameter_des )
+	{ dgi->dds->radd->num_parameter_des = fn+1; }
+}
+/* c------------------------------------------------------------------------ */
+
 int dd_new_param(DGI_PTR dgi, char *srs_name, char *dst_name)
 {
     DDS_PTR dds=dgi->dds;
@@ -2086,9 +2098,9 @@ int dd_new_param(DGI_PTR dgi, char *srs_name, char *dst_name)
     }
     a = dds->qdat_ptrs[fns];
     size = dds->sizeof_qdat[fns];
-    strcpy( dname, dst_name );
+    snprintf( dname, sizeof(dname), "%.8s", dst_name );
     if( ndst > 8 )
-	{ ndst = 8; *( dname +8 ) = '\0'; }
+	{ ndst = 8; }
     /*
      * deal with the destination field (it may already be there)
      */
@@ -2102,16 +2114,15 @@ int dd_new_param(DGI_PTR dgi, char *srs_name, char *dst_name)
 	    if( !(*cc) )
 		{ break; }	/* never been used */
 
-	    if( !strcmp(dst_name, tmp_name)) {
+	    if( !strcmp(dname, tmp_name)) {
 		dds->field_present[ii] = YES;
-		dgi->num_parms++;
+		dd_note_field_index(dgi, ii);
 		fnd = ii;
 		break;
 	    }
 	}
     }
     if( fnd < 0 ) {	/* never existed--create it! */
-	dgi->num_parms++;
 	/* create the new parameter
 	 */
 	for(ii=0; ii < MAX_PARMS; ii++) {
@@ -2124,13 +2135,14 @@ int dd_new_param(DGI_PTR dgi, char *srs_name, char *dst_name)
 	if(ii == MAX_PARMS) {
 	   printf("\n**** Exhausted the space for %d fields! ****\n"
 		  , ii);
-	   exit(1);
+	   return(-1);
 	}
+	dd_note_field_index(dgi, fnd);
 	memcpy((char *)dds->parm[fnd], (char *)dds->parm[fns]
 	       , sizeof(struct parameter_d));
-	strncpy(dds->parm[fnd]->parameter_name, dst_name, 8);
+	strncpy(dds->parm[fnd]->parameter_name, dname, 8);
 	memcpy(dds->qdat[fnd], dds->qdat[fns], sizeof(struct qparamdata_d));
-	strncpy(dds->qdat[fnd]->pdata_name, dst_name, 8);
+	strncpy(dds->qdat[fnd]->pdata_name, dname, 8);
 	dds->field_id_num[fnd] =
 	      dd_return_id_num(dds->parm[fnd]->parameter_name);
 	dgi->parm_type[fnd] = dgi->parm_type[fns];

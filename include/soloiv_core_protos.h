@@ -88,7 +88,6 @@ void sii_schedule_table_allocation(int width, int height);
 
 /* sii_edit_widgets.c */
 void se_invalidate_read_caches(unsigned int frame_num);
-int se_point_frame_at_written(unsigned int frame_num);
 void se_undo_discard_top(void);
 void sii_edit_zap_last_bnd_point(void);
 int se_edit_start_stop(int frame_num, struct swp_file_input_control *sfic);
@@ -127,6 +126,7 @@ int sii_png_image(char *fname);
 void sii_png_image_prep(char *dir);
 int d_inSector(double ang, double ang1, double ang2);
 int se_dump_sfic_widget(struct swp_file_input_control *sfic, int frame_num);
+void se_set_edit_target(int frame_num);
 void sii_check_colors(void);
 int sii_return_frame_count(void);
 void sii_solo_set_filter(int frame_num, int set_it);

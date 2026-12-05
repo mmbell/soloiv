@@ -37,7 +37,7 @@ struct dd_sweep_list_entries {
     struct dd_sweep_list_entries *next;
     struct dd_sweep_list_entries *last;
     struct dd_sweep_list_entries *nv_track_last;
-    char file_name[88];
+    char file_name[DGI_PATH_LEN];
 };
 
 struct track_new_vols {
@@ -100,7 +100,8 @@ static struct dd_sweep_list_entries *dd_sweep_listit(DGI_PTR dgi, struct prev_sw
 	this->next_segment = NULL;
 	(*sweep_count)++;
 	swp_que->listed = YES;
-	strcpy(this->file_name, swp_que->file_name);
+	snprintf(this->file_name, sizeof(this->file_name), "%s"
+		 , swp_que->file_name);
 # ifdef obsolete
 	dts.time_stamp = this->start_time;
 	printf("Listing %s %s c:%d %d %.3f\n"
@@ -162,7 +163,7 @@ void dd_tape(DGI_PTR dgi, int flush)
     struct dd_general_info *dgii;
     int i=0, n, rn, dump_em=NO, mark, radar_num = -1, nt;
     double d, et;
-    char *a, *dfn, str[256];
+    char *a, *dfn, str[2*DGI_PATH_LEN];
 
 
     if(!produce_dorade)
@@ -275,10 +276,10 @@ void dd_tape(DGI_PTR dgi, int flush)
 
 	if(io_type != PHYSICAL_TAPE) { /* manufacture the name */
 	    if(dfn) {
-		slash_path(str, dfn);
+		slash_path_n(str, sizeof(str) - 64, dfn);
 	    }
 	    else {
-		slash_path(str, dgi->directory_name);
+		slash_path_n(str, sizeof(str) - 64, dgi->directory_name);
 	    }
 	    n = strlen(str);
 	    dd_file_name("dor", (time_t)dgi->time
@@ -449,7 +450,7 @@ static void dd_tape_dump(struct dd_sweep_list_entries *top, int sweep_count, int
     int rn, sn, snn, rsize=0, slen, npd;
     int32_t cdl;
     char *a, *sb, *tb, *first_id;
-    char str[256];
+    char str[2*DGI_PATH_LEN];
     DD_TIME ddts;
 
 
@@ -542,8 +543,8 @@ static void dd_tape_dump(struct dd_sweep_list_entries *top, int sweep_count, int
 	if(j == radar_count) {	/* add this radar */
 	    /* make sure we can rally access this sweep */
 	    dgi = dd_get_structs(this->radar_num);
-	    strcpy(str, dgi->directory_name);
-	    strcat(str, this->file_name);
+	    snprintf(str, sizeof(str), "%s%s", dgi->directory_name
+		     , this->file_name);
 	    if((swp_fid = open(str,0)) < 1 ) {
 		printf("\nUnable to open %s status: %d ... Ignoring it!\n"
 		       , str, swp_fid);
@@ -591,8 +592,8 @@ static void dd_tape_dump(struct dd_sweep_list_entries *top, int sweep_count, int
 	count++;
 	this = dsle[rn];
 	dgi = dd_get_structs(this->radar_num);
-	strcpy(str, dgi->directory_name);
-	strcat(str, this->file_name);
+	snprintf(str, sizeof(str), "%s%s", dgi->directory_name
+		 , this->file_name);
 	printf("Vol Dump %s %ld ", str, (long)this->sweep_time_stamp);
 
 	if((swp_fid = open(str,0)) < 1 ) {
@@ -738,8 +739,8 @@ static void dd_tape_dump(struct dd_sweep_list_entries *top, int sweep_count, int
 	    /* for each segment, open up the file
 	     */
 	    dgi = dd_get_structs(this->radar_num);
-	    strcpy(str, dgi->directory_name);
-	    strcat(str, this->file_name);
+	    snprintf(str, sizeof(str), "%s%s", dgi->directory_name
+		     , this->file_name);
 	    printf("Copy s:%2d %s %.3f %.2f MB %d"
 		   , sn, strrchr(str, '/'), this->start_time
 		   , f_bytes*1.e-6, this->source_sweep_num);

@@ -265,10 +265,11 @@ void produce_shanes_data(DGI_PTR dgi)
 	memset(spv, 0, sizeof(struct shane_info));
 	
 	if((aa=get_tagged_string("SHANES_DIRECTORY"))) {
-	    slash_path(spv->directory, aa);
+	    slash_path_n(spv->directory, sizeof(spv->directory), aa);
 	}
 	else {
-	    slash_path(spv->directory, dgi->directory_name);
+	    slash_path_n(spv->directory, sizeof(spv->directory)
+			 , dgi->directory_name);
 	}
 	/*
 	 * assume each token is a field name

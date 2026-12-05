@@ -4,6 +4,15 @@
 
 #include <stdint.h>
 
+/* Size of the dgi's directory / file name fields (and of the sweep queue's
+ * file name). The sources they are filled from (frame sweep info, the
+ * editor's sweep list) hold up to 127 characters, plus the '/' slash_path
+ * appends; realistic CfRadial names reach 100+ characters. The dgi lives
+ * only in memory, so its layout is free to change. Fill these with bounded
+ * copies (slash_path_n, snprintf); a buffer that holds a directory plus a
+ * file name needs 2 * DGI_PATH_LEN. */
+#define DGI_PATH_LEN 256
+
 # ifndef GNERIC_DESC
 # define GNERIC_DESC
 
@@ -56,7 +65,7 @@ struct prev_swps {
     int source_vol_num;
     int source_sweep_num;
     int sweep_file_size;
-    char file_name[88];
+    char file_name[DGI_PATH_LEN];
     int num_parms;
     int scan_mode;
 };
@@ -216,6 +225,10 @@ struct dd_general_info {
      * reader clamps it to the volume's sweep count. 0 for single-sweep files
      * and all DORADE files, so those paths are unaffected. */
     int rio_req_sweep;
+    /* Radx reader: YES when the file carries no altitude above ground level
+     * and asib->altitude_agl fell back to the MSL altitude (as soloii does).
+     * Commands that need the AGL (remove-surface) can say so. */
+    int rio_agl_missing;
     int version;		/* output version number */
     int vol_count;
     int vol_num;
@@ -235,9 +248,9 @@ struct dd_general_info {
 
     char storm_name[20];
     char radar_name[12];
-    char directory_name[88];
-    char volume_file_name[88];
-    char sweep_file_name[88];
+    char directory_name[DGI_PATH_LEN];
+    char volume_file_name[DGI_PATH_LEN];
+    char sweep_file_name[DGI_PATH_LEN];
 
     char *in_buf;		/* points to start of input buffer */
     char *in_next_block;	/* points to where in in_buf */
@@ -256,7 +269,7 @@ struct dd_general_info {
     void * gpptr7;
 
   char file_qualifier[80];
-  char orig_sweep_file_name[88];
+  char orig_sweep_file_name[DGI_PATH_LEN];
   int prev_scan_mode;
   int prev_vol_num;
 };

@@ -40,6 +40,19 @@ static char vcid[] = "$Id$";
 # include <stdlib.h>
 # include "FieldRadar.h"
 # include "radar_io.h"
+# include <stddef.h>
+# include <string.h>
+
+/* DORADE blocks are packed back to back, so a struct generic_descriptor in a
+ * read buffer is not necessarily 4-byte aligned: read and write its size
+ * field through memcpy instead of a (misaligned, undefined) member access. */
+# define GD_SIZEOF_OFFSET offsetof(struct generic_descriptor, sizeof_struct)
+static uint32_t gd_sizeof_struct(const struct generic_descriptor *gd)
+{
+    int32_t v;
+    memcpy(&v, (const char *)gd + GD_SIZEOF_OFFSET, sizeof(v));
+    return (uint32_t)v;
+}
 
 # ifndef notyet
 #   include <piraq/piraqx.h>
@@ -121,11 +134,11 @@ int dd_absorb_header_info(DGI_PTR dgi)
     for(;;) {
 	loop_count++;
 	gd = (struct generic_descriptor *)dgi->in_next_block;
-	gdsos = (uint32_t)gd->sizeof_struct;
+	gdsos = gd_sizeof_struct(gd);
 
 	if(gdsos > MAX_REC_SIZE) {
 	   gottaSwap = YES;
-	   swack4(&gd->sizeof_struct, &gdsos);
+	   swack4((char *)gd + GD_SIZEOF_OFFSET, &gdsos);
 	}
 	if(gdsos < sizeof(struct generic_descriptor) ||
 	   gdsos > MAX_REC_SIZE) {
@@ -470,11 +483,11 @@ int dd_absorb_ray_info(DGI_PTR dgi)
 	gd = (struct generic_descriptor *)dgi->in_next_block;
 
 	if(dgi->buf_bytes_left >= sizeof(struct generic_descriptor)) {
-	   gdsos = (uint32_t)gd->sizeof_struct;
+	   gdsos = gd_sizeof_struct(gd);
 
 	   if(gdsos > MAX_REC_SIZE) {
 	      gottaSwap = YES;
-	      swack4(&gd->sizeof_struct, &gdsos);
+	      swack4((char *)gd + GD_SIZEOF_OFFSET, &gdsos);
 	   }
 	}
 	else { gdsos = 0; }
@@ -526,11 +539,11 @@ int dd_absorb_ray_info(DGI_PTR dgi)
 	    dis->MB += BYTES_TO_MB(len);
 	    dis->rec_count++;
 	    gd = (struct generic_descriptor *)dgi->in_next_block;
-	    gdsos = (uint32_t)gd->sizeof_struct;
+	    gdsos = gd_sizeof_struct(gd);
 
 	    if(gdsos > MAX_REC_SIZE) {
 	       gottaSwap = YES;
-	       swack4(&gd->sizeof_struct, &gdsos);
+	       swack4((char *)gd + GD_SIZEOF_OFFSET, &gdsos);
 	    }
 	}
 
@@ -843,8 +856,8 @@ int dd_absorb_seds(DGI_PTR dgi, int gottaSwap)
 
     if(gottaSwap) {
        gd = (struct generic_descriptor *)dgi->seds;
-       swack4(&gd->sizeof_struct, &gdsos);
-       gd->sizeof_struct = gdsos;
+       swack4((char *)gd + GD_SIZEOF_OFFSET, &gdsos);
+       memcpy((char *)gd + GD_SIZEOF_OFFSET, &gdsos, sizeof(gdsos));
     }
     /*
      * now move disk back to where it was
@@ -1054,17 +1067,10 @@ int dd_sweepfile_list_v3(struct unique_sweepfile_info_v3 *usi, double start_time
 	    }
 	}
 	/*
-	 * locate the proper version
+	 * locate the proper version -- the same pick the display makes
+	 * (d_mddir_file_info_v3), so the editor reads the file it shows
 	 */
-	for(; fn;) {
-	    last = fn;
-	    if(usi->version < (int)fn->version) {
-		fn = fn->ver_left;
-	    }
-	    else {
-		fn = fn->ver_right;
-	    }
-	}
+	last = ddfn_version_pick(fn, ddfn_resolve_version(usi->version));
 	*(usi->final_swp_list + usi->num_swps) = last;
 	usi->num_swps++;
 	last->time = t1;
@@ -1180,9 +1186,11 @@ int ddswp_new_sweep_v3(struct unique_sweepfile_info_v3 *usi)
     if(dgi->in_swp_fid > 0)
 	  close(dgi->in_swp_fid);
 
-    slash_path(str, usi->directory);
-    strcat(str, usi->filename);
-    strcpy( dgi->orig_sweep_file_name, usi->filename );
+    snprintf(str, sizeof(str), "%s%s%s", usi->directory,
+	     (*usi->directory && usi->directory[strlen(usi->directory)-1] != '/')
+	     ? "/" : "", usi->filename);
+    snprintf(dgi->orig_sweep_file_name, sizeof(dgi->orig_sweep_file_name)
+	     , "%s", usi->filename);
 
     if((dgi->in_swp_fid = open(str, 0)) < 1 ) {
 	ierr = YES;
@@ -1192,12 +1200,18 @@ int ddswp_new_sweep_v3(struct unique_sweepfile_info_v3 *usi)
 	return(END_OF_TIME_SPAN);
     }
 #ifdef SOLOIV_IO_BACKEND_RADX
-    strcpy(dgi->sweep_file_name, usi->filename);
-    slash_path(dgi->directory_name, usi->directory);
+    snprintf(dgi->sweep_file_name, sizeof(dgi->sweep_file_name), "%s"
+	     , usi->filename);
+    slash_path_n(dgi->directory_name, sizeof(dgi->directory_name), usi->directory);
     if (rio_should_use_radx(usi->filename))
 	dgi->source_fmt = CFRADIAL_FMT;        /* rio-managed (CfRadial or DORADE) */
     else if (dgi->source_fmt == CFRADIAL_FMT)
 	dgi->source_fmt = DORADE_FMT;
+    /* An edit of a multi-sweep volume works on the sweep the frame shows
+     * (se_set_edit_target); any other file starts at its first sweep. */
+    dgi->rio_req_sweep =
+      (dis->editing && *usi->edit_file &&
+       strcmp(usi->filename, usi->edit_file) == 0) ? usi->edit_sweep : 0;
 #endif
     nn = dd_absorb_header_info(dgi);
     usi->num_rays = dgi->source_num_rays;
@@ -1537,10 +1551,10 @@ int dd_read_ray_for_dynamic_angle_table(DGI_PTR dgi, int rayNum)
     gd = (struct generic_descriptor *)_in_next_block;
     
     if(_buf_bytes_left >= sizeof(struct generic_descriptor)) {
-      gdsos = (uint32_t)gd->sizeof_struct;
+      gdsos = gd_sizeof_struct(gd);
       if(gdsos > MAX_REC_SIZE) {
         gottaSwap = YES;
-        swack4(&gd->sizeof_struct, &gdsos);
+        swack4((char *)gd + GD_SIZEOF_OFFSET, &gdsos);
       }
     }
     else { gdsos = 0; }
@@ -1584,11 +1598,11 @@ int dd_read_ray_for_dynamic_angle_table(DGI_PTR dgi, int rayNum)
       }
       
       gd = (struct generic_descriptor *)_in_next_block;
-      gdsos = (uint32_t)gd->sizeof_struct;
+      gdsos = gd_sizeof_struct(gd);
       
       if(gdsos > MAX_REC_SIZE) {
         gottaSwap = YES;
-        swack4(&gd->sizeof_struct, &gdsos);
+        swack4((char *)gd + GD_SIZEOF_OFFSET, &gdsos);
       }
 
     } /* done refreshing read buffer */

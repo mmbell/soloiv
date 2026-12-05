@@ -215,14 +215,18 @@ void dd_dump_ray(struct dd_general_info *dgi)
 }
 /* c------------------------------------------------------------------------ */
 
-void dd_flush(int flush_radar_num)
+int dd_flush(int flush_radar_num)
 {
     /*
      * dump out the partially filled buffer for the current
      * sweep and close the file
+     *
+     * returns 0, or -1 if writing a Radx-managed sweep failed (the
+     * reason is in rio_last_write_error)
      */
-    int ii, jj, nn;
-    char str[256];
+    int ii, jj, nn, rc = 0;
+    /* dir: a directory_name plus '/'; str/str2: dir + a file name */
+    char dir[DGI_PATH_LEN+2], str[2*DGI_PATH_LEN+2], str2[2*DGI_PATH_LEN+2];
     struct dd_input_sweepfiles_v3 *dis;
     struct dd_general_info *dgi;
     struct dds_structs *dds;
@@ -250,7 +254,8 @@ void dd_flush(int flush_radar_num)
 
 #ifdef SOLOIV_IO_BACKEND_RADX
 	if (rio_is_managed(dgi)) {    /* finalize the Radx-assembled volume */
-	    rio_write_sweep_end(dgi);
+	    if (rio_write_sweep_end(dgi) < 0)
+		rc = -1;
 	    continue;
 	}
 #endif
@@ -312,23 +317,43 @@ void dd_flush(int flush_radar_num)
 	    dd_close( dgi->sweep_fid );
 	    sizeof_prev_file = sswb->sizeof_file;
 	    dgi->sweep_fid = 0;
-	    if(dis->editing) {
-	      slash_path(str, dgi->directory_name);
-	      strcat(str, dgi->orig_sweep_file_name );
-	      dd_unlink(str);
-      
+	    slash_path_n(dir, sizeof(dir), dgi->directory_name);
+	    if(dis->editing && dis->usi_top &&
+	       !dis->usi_top->new_version_flag &&
+	       *dgi->orig_sweep_file_name) {
+	      /* An in-place edit: the ".tmp" file replaces the original
+	       * under the original name in one atomic rename -- the
+	       * original is never unlinked first, so an interrupted flush
+	       * cannot lose the sweep, and the name (version, fixed angle,
+	       * qualifiers) is exactly what it was. */
+	      snprintf(str, sizeof(str), "%s%s", dir, dgi->sweep_file_name);
+	      snprintf(str2, sizeof(str2), "%s%s", dir
+		       , dgi->orig_sweep_file_name);
+	      if(dd_output_flag(EMPTY_FLAG) && rename(str, str2) != 0) {
+		printf("Unable to rename %s to %s\n", str, str2);
+	      }
+	      snprintf(dgi->swp_que->file_name
+		       , sizeof(dgi->swp_que->file_name), "%s"
+		       , dgi->orig_sweep_file_name);
 	    }
-	    /*
-	     * rename the sweepfile by removing the ".tmp" suffix
-	     */
-	    dd_rename_swp_file(dgi);
+	    else {
+	      if(dis->editing) {
+		snprintf(str, sizeof(str), "%s%s", dir
+			 , dgi->orig_sweep_file_name);
+		dd_unlink(str);
+	      }
+	      /*
+	       * rename the sweepfile by removing the ".tmp" suffix
+	       */
+	      dd_rename_swp_file(dgi);
+	    }
 	}
 	else if(dgi->sweep_fid) { /* too short...zap it */
 	    dd_close( dgi->sweep_fid );
 	    dgi->sweep_fid = 0;
 	    dd_rotang_table(dgi, RESET);
-	    slash_path(str, dgi->directory_name);
-	    strcat(str, dgi->sweep_file_name);
+	    slash_path_n(dir, sizeof(dir), dgi->directory_name);
+	    snprintf(str, sizeof(str), "%s%s", dir, dgi->sweep_file_name);
 	    dd_unlink(str);
 	}
 
@@ -341,6 +366,7 @@ void dd_flush(int flush_radar_num)
     if( flush_radar_num == DD_FLUSH_ALL ) {
 	dd_tape(dgi, DD_FLUSH_ALL);
     }
+    return rc;
 }
 /* c------------------------------------------------------------------------ */
 
@@ -366,7 +392,10 @@ void dd_insert_headers(struct dd_general_info *dgi)
     dd_file_name_ms("swp", dgi->sweep_time_stamp, dd_radar_name(dds)
 		    , dgi->version, dgi->sweep_file_name
 		    , dgi->swp_que->segment_num);
-    strcat(dgi->sweep_file_name, ".tmp"); /* this will be removed later */
+    /* ".tmp" will be removed later */
+    nn = strlen(dgi->sweep_file_name);
+    snprintf(dgi->sweep_file_name + nn, sizeof(dgi->sweep_file_name) - nn
+	     , ".tmp");
     
     dd_scan_mode_mne( dgi->dds->radd->scan_mode, scan_mode_mne );
     dd_stats = dd_return_stats_ptr();
