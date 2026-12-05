@@ -940,6 +940,35 @@ int se_process_data(int arg, struct ui_command *cmds, int time_series, int autom
        return(TRUE);
     }
 
+    /* settings soloii parses but never uses: say so once, up front (the
+     * complaints from the edit loop itself are not shown on success)
+     */
+    {
+       static const char *no_effect[] =
+	 { "min-bad-count", "min-notch-shear", "notch-max", NULL };
+       struct ui_cmd_mgmt *lists[2];
+       int counts[2], ll, kk;
+       GString *notes = g_string_new ("");
+
+       lists[0] = seds->first_oto_cmd;  counts[0] = oto_count;
+       lists[1] = seds->first_fer_cmd;  counts[1] = fer_count;
+       for (ll = 0; ll < 2; ll++) {
+	  for (ucm = lists[ll], ii = 0; ii < counts[ll]
+	       ; ii++, ucm = ucm->next) {
+	     for (kk = 0; no_effect[kk]; kk++) {
+		if (ucm->keyword && !strcmp (ucm->keyword, no_effect[kk])
+		    && !strstr (notes->str, no_effect[kk])) {
+		   g_string_append_printf
+		     (notes, "%s has no effect in soloiv\n", no_effect[kk]);
+		}
+	     }
+	  }
+       }
+       if (notes->len)
+	 { sii_message (notes->str); }
+       g_string_free (notes, TRUE);
+    }
+
     if(!fer_count) {
 	se_perform_cmds (seds->first_oto_cmd, seds->num_once_cmds);
 	g_string_append (gs_complaints

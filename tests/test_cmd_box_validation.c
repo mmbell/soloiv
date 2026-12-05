@@ -8,6 +8,10 @@
  *      silently does nothing.  It must be rejected: a message, and
  *      seds->punt = YES with nothing edited.
  *
+ *  (d) Settings soloii parses but never uses (min-bad-count, ...) must say
+ *      so, once, in a message the user sees -- not once per ray into the
+ *      complaints buffer, which a successful edit never displays.
+ *
  *  (c) An EMPTY for-each-ray box.  se_process_data returned as soon as it saw
  *      no for-each-ray commands, before the one-time list was even read, so a
  *      one-time setting alone ("a-speckle is 5") was never applied.
@@ -36,6 +40,7 @@
 #include "soloiv_core_gtk_protos.h"
 #include "s2_protos.h"
 #include "soloedit_protos.h"
+#include "soloiv_core_protos.h"
 
 #define CF2_FILE "cfrad2.20220907_125318.857_to_20220907_125322.837_N42RF-TM_AIR.nc"
 
@@ -61,6 +66,42 @@ static void do_it(const char *fer, const char *oto)
     se_process_data(0, NULL, 0, 0, 0, 0.0, 0);
 }
 
+/* Text of every "SoloIV Message" popup, which are then closed. */
+static gchar *collect_messages(void)
+{
+    GString *out = g_string_new("");
+    GListModel *tl = gtk_window_get_toplevels();
+    guint i, n = g_list_model_get_n_items(tl);
+    GPtrArray *kill = g_ptr_array_new();
+
+    for (i = 0; i < n; i++) {
+        GtkWindow *w = g_list_model_get_item(tl, i);
+        const char *t = gtk_window_get_title(w);
+        if (t && !strcmp(t, "SoloIV Message")) {
+            GtkWidget *c;
+            for (c = gtk_widget_get_first_child(gtk_window_get_child(w)); c;
+                 c = gtk_widget_get_next_sibling(c))
+                if (GTK_IS_LABEL(c))
+                    g_string_append_printf(out, "[%s] ",
+                                           gtk_label_get_text(GTK_LABEL(c)));
+            g_ptr_array_add(kill, w);
+        }
+        g_object_unref(w);
+    }
+    for (i = 0; i < kill->len; i++)
+        gtk_window_destroy(g_ptr_array_index(kill, i));
+    g_ptr_array_free(kill, TRUE);
+    return g_string_free(out, FALSE);
+}
+
+static int count_substr(const char *hay, const char *needle)
+{
+    int n = 0;
+    for (const char *p = hay; (p = strstr(p, needle)); p += strlen(needle))
+        n++;
+    return n;
+}
+
 static void validation_action(GtkWidget *main_window, gpointer user_data)
 {
     struct solo_edit_stuff *seds = return_sed_stuff();
@@ -81,6 +122,24 @@ static void validation_action(GtkWidget *main_window, gpointer user_data)
     if (seds->a_speckle != 5)
         FAIL("(c) with an empty for-each-ray box, \"a-speckle is 5\" in the "
              "one-time box was not applied (a_speckle = %d)", seds->a_speckle);
+
+    /* ---- (d) a no-op setting is reported once, visibly ---- */
+    g_free(collect_messages());
+    do_it("assign-value 7 to DBZ\nmin-bad-count is 3 gates",
+          "min-bad-count is 4 gates");
+    test_app_runner_pump(10);
+    {
+        gchar *m = collect_messages();
+        int n = count_substr(m, "min-bad-count has no effect");
+        if (n != 1)
+            FAIL("(d) expected one \"min-bad-count has no effect\" message, "
+                 "got %d: %s", n, m);
+        g_free(m);
+    }
+    /* (d) edited the sweep; restore it so (a) can check for a rewrite */
+    g_snprintf(path, sizeof(path), "%s/%s", tmpdir, CF2_FILE);
+    g_assert_true(g_file_set_contents(path, orig_bytes, orig_len, NULL));
+    se_invalidate_read_caches(0);
 
     /* ---- (a) per-ray command in the one-time box ---- */
     /* A per-ray command in the one-time box, alongside a for-each-ray edit

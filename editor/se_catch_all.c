@@ -209,18 +209,12 @@ int se_once_only(int arg, struct ui_command *cmds)
     }
     else if(strncmp(cmds->uc_text, "min-bad-count", 7) == 0) {
 	seds->min_bad_count = (cmdq++)->uc_v.us_v_int;
-	g_string_append_printf
-	  (gs_complaints, "min-bad-count has no effect in soloiv\n");
     }
     else if(strncmp(cmds->uc_text, "min-notch-shear", 9) == 0) {
 	seds->notch_shear = (cmdq++)->uc_v.us_v_float;
-	g_string_append_printf
-	  (gs_complaints, "min-notch-shear has no effect in soloiv\n");
     }
     else if(strncmp(cmds->uc_text, "notch-max", 9) == 0) {
 	seds->notch_max = (cmdq++)->uc_v.us_v_float;
-	g_string_append_printf
-	  (gs_complaints, "notch-max has no effect in soloiv\n");
     }
     else if(strncmp(cmds->uc_text, "offset-for-radial-shear", 9) == 0) {
 	seds->gate_diff_interval = (cmdq++)->uc_v.us_v_int;
