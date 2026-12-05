@@ -1059,17 +1059,10 @@ int dd_sweepfile_list_v3(struct unique_sweepfile_info_v3 *usi, double start_time
 	    }
 	}
 	/*
-	 * locate the proper version
+	 * locate the proper version -- the same pick the display makes
+	 * (d_mddir_file_info_v3), so the editor reads the file it shows
 	 */
-	for(; fn;) {
-	    last = fn;
-	    if(usi->version < (int)fn->version) {
-		fn = fn->ver_left;
-	    }
-	    else {
-		fn = fn->ver_right;
-	    }
-	}
+	last = ddfn_version_pick(fn, ddfn_resolve_version(usi->version));
 	*(usi->final_swp_list + usi->num_swps) = last;
 	usi->num_swps++;
 	last->time = t1;
