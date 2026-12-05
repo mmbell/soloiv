@@ -67,7 +67,13 @@ struct rio_state {
    * Radx field name behind it (long names are truncated in parm[]). */
   char    src_key[MAX_PARMS][12];
   char    src_name[MAX_PARMS][128];
+  /* Fields rio_write_ray had to re-pack (an edited value did not fit their
+   * native integer packing), for the notice rio_write_sweep_end posts. */
+  char    repacked[256];
 };
+
+/* What the last rio_write_sweep_end has to tell the user (see radar_io.h). */
+static char rio_notice[512];
 
 static struct rio_state *rio_get_state(struct dd_general_info *dgi)
 {
@@ -440,6 +446,7 @@ int rio_read_header(struct dd_general_info *dgi)
     st->vol = NULL;
   }
   st->dirty = 0;
+  st->repacked[0] = '\0';
   if (!st->vol) {
     st->vol = rio_vol_open(path);
     if (!st->vol) {
@@ -821,18 +828,24 @@ int rio_write_ray(struct dd_general_info *dgi)
     struct parameter_d *parm = dds->parm[pn];
     char key[12], units[12];
     const char *name;
-    int existing;
+    int existing, rc;
     if (!dds->field_present[pn] || !dds->qdat_ptrs[pn]) continue;
     str_terminate(key, parm->parameter_name, 8);
     str_terminate(units, parm->param_units, 8);
     existing = pn < st->nfields && strcmp(key, st->src_key[pn]) == 0;
     name = existing ? st->src_name[pn] : key;
-    if (rio_vol_put_ray_field_si16(st->vol, rayIdx, name, units, ncells,
-                                   parm->parameter_scale,
-                                   parm->parameter_bias,
-                                   (short) parm->bad_data,
-                                   (const short *) dds->qdat_ptrs[pn], 1) < 0)
+    rc = rio_vol_put_ray_field_si16(st->vol, rayIdx, name, units, ncells,
+                                    parm->parameter_scale,
+                                    parm->parameter_bias,
+                                    (short) parm->bad_data,
+                                    (const short *) dds->qdat_ptrs[pn], 1);
+    if (rc < 0)
       ok = 0;
+    else if (rc == 2) {             /* re-packed as float: say so once */
+      size_t l = strlen(st->repacked);
+      snprintf(st->repacked + l, sizeof(st->repacked) - l, "%s%s",
+               l ? ", " : "", name);
+    }
     if (existing) wrote[pn] = 1;
   }
   /* A source field the editor did not write for this ray was dropped
@@ -855,6 +868,7 @@ int rio_write_sweep_end(struct dd_general_info *dgi)
   size_t dl;
   int rc;
 
+  rio_notice[0] = '\0';
   if (!st || !st->vol || !st->dirty) return -1;
   /* Same name as the source, in the (possibly redirected) output dir. */
   base = strrchr(st->path, '/');
@@ -869,8 +883,18 @@ int rio_write_sweep_end(struct dd_general_info *dgi)
   rc = rio_vol_write_inplace(st->vol, path, st->swp_index);
   if (rc < 0)
     fprintf(stderr, "rio_write_sweep_end: write failed for %s\n", path);
+  else if (rc == 0 && st->repacked[0])
+    snprintf(rio_notice, sizeof(rio_notice),
+             "%s: edited values of %s did not fit the field's packing in the"
+             " file; it was rewritten as floating point", base, st->repacked);
+  st->repacked[0] = '\0';
   /* The written vol is no longer usable (and, if the write failed, no longer
    * what is on disk): always re-read from disk next time. */
   rio_invalidate_read(dgi);
   return rc < 0 ? rc : 0;
+}
+
+const char *rio_last_write_notice(void)
+{
+  return rio_notice;
 }

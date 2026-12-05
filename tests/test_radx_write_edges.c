@@ -11,6 +11,10 @@
  *   gates    A ray with more gates than the dgi's number_cells (ray 0 is
  *            shorter, or the sweep has more than MAXCVGATES gates): gates
  *            past number_cells must be left alone, not erased.
+ *   si08     An edited value outside the field's native packing (an SI08
+ *            field, +-63.5 at scale 0.5) must survive the write, not
+ *            become missing; the rest of the field stays as it was, and
+ *            the writer posts a notice naming the field.
  *
  * Usage: test_radx_write_edges <case>.  cwd = tests/fixtures.
  */
@@ -130,6 +134,7 @@ static void case_gates(void)
     fn = dd_find_field(dgi, "DBZ");
     g_assert_cmpint(fn, >=, 0);
     edit_pass(dgi, nrays, fn, &g0, &val, 1);
+    g_assert_cmpstr(rio_last_write_notice(), ==, "");
     rio_invalidate_read(dgi);
 
     after = shim_ray(dst, "DBZ", 1, &na);
@@ -151,12 +156,64 @@ static void case_gates(void)
     g_free(dst);
 }
 
+/* ---- si08: a value the native packing cannot hold survives ---------- */
+static void case_si08(void)
+{
+    const char *file = "cfrad.20140703_215739.317_to_20140703_215757.406_KLTX_SUR.nc";
+    gchar *src = fixture(GROUND_CF1), *dst = g_build_filename(g_tmp, file, NULL);
+    struct dd_general_info *dgi;
+    float *b[2], *a[2], vals[2] = { 100.0f, 20.0f };
+    int gates[2] = { 0, 1 };
+    int nrays, nb, na, fn, i, k, changed = 0;
+    const int rays[2] = { 1, 7 };
+
+    /* DBZ packed as SI08, 0.5 dB steps: -63.5..63.5 dBZ */
+    g_assert_cmpint(rfm_field_to_si08(src, dst, RFM_CF1, "DBZ", 0.5, 0.0),
+                    ==, 0);
+    for (k = 0; k < 2; k++) {
+        b[k] = shim_ray(dst, "DBZ", rays[k], &nb);
+        g_assert_nonnull(b[k]);
+    }
+
+    dgi = load(file, 0, &nrays);
+    fn = dd_find_field(dgi, "DBZ");
+    g_assert_cmpint(fn, >=, 0);
+    edit_pass(dgi, nrays, fn, gates, vals, 2);
+    /* ...and the user is told, naming the field */
+    if (!strstr(rio_last_write_notice(), "DBZ"))
+        g_error("no re-pack notice naming DBZ: '%s'", rio_last_write_notice());
+    rio_invalidate_read(dgi);
+
+    for (k = 0; k < 2; k++) {
+        a[k] = shim_ray(dst, "DBZ", rays[k], &na);
+        g_assert_nonnull(a[k]);
+        g_assert_cmpint(na, ==, nb);
+        if (isnan(a[k][0]))
+            g_error("ray %d: the edited value %g (outside SI08 range) was "
+                    "written as missing", rays[k], vals[0]);
+        g_assert_cmpfloat(fabsf(a[k][0] - vals[0]), <=, 0.25);
+        g_assert_cmpfloat(fabsf(a[k][1] - vals[1]), <=, 0.25);
+        for (i = 2; i < nb; i++)
+            if (!same_val(b[k][i], a[k][i]) &&
+                !(fabsf(b[k][i] - a[k][i]) <= 1e-5f * fabsf(b[k][i])))
+                changed++;
+        g_free(a[k]);
+        g_free(b[k]);
+    }
+    if (changed)
+        g_error("%d unedited gates changed", changed);
+    g_free(src);
+    g_free(dst);
+}
+
 static void action(GtkWidget *main_window, gpointer user_data)
 {
     (void)main_window;
     (void)user_data;
     if (!strcmp(g_case, "gates"))
         case_gates();
+    else if (!strcmp(g_case, "si08"))
+        case_si08();
     else
         g_error("unknown case %s", g_case);
     g_message("[write_edges:%s] ok", g_case);

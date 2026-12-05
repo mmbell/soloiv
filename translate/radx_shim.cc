@@ -205,6 +205,56 @@ const RioField *native_meta(const RioVol *h, const std::string &name)
     if (h->fieldNames[i] == name) return &h->fieldMeta[i];
   return nullptr;
 }
+
+/* Would storing the changed gates of q[] in fld's integer packing overflow
+ * it (or collide with its missing value)? False for float fields. */
+bool int_packing_overflows(const RadxField *fld, const short *q,
+                           const std::vector<char> &changed, size_t nq,
+                           short bad, double parm_bias, double pscale)
+{
+  long long lo, hi, miss;
+  switch (fld->getDataType()) {
+    case Radx::SI08:
+      lo = -128; hi = 127; miss = fld->getMissingSi08(); break;
+    case Radx::SI16:
+      lo = -32768; hi = 32767; miss = fld->getMissingSi16(); break;
+    case Radx::SI32:
+      lo = -2147483648LL; hi = 2147483647LL; miss = fld->getMissingSi32();
+      break;
+    default:
+      return false;
+  }
+  const double s = fld->getScale() != 0.0 ? fld->getScale() : 1.0;
+  const double o = fld->getOffset();
+  for (size_t i = 0; i < nq; i++) {
+    if (!changed[i] || q[i] == bad) continue;
+    double iv = floor(((q[i] - parm_bias) / pscale - o) / s + 0.5);
+    if (iv < (double) lo || iv > (double) hi || iv == (double) miss)
+      return true;
+  }
+  return false;
+}
+
+/* Re-pack field `name` as float type `wide` on every ray of the volume, and
+ * make that its native representation from now on (so the in-place write
+ * keeps it). Every stored value converts without loss. */
+void widen_field(RioVol *h, const std::string &name, Radx::DataType_t wide)
+{
+  for (RadxRay *r : h->vol.getRays()) {
+    RadxField *f = r->getField(name);
+    if (!f) continue;
+    if (wide == Radx::FL64) f->convertToFl64(); else f->convertToFl32();
+  }
+  for (size_t i = 0; i < h->fieldNames.size(); i++) {
+    if (h->fieldNames[i] != name) continue;
+    RioField &fm = h->fieldMeta[i];
+    fm.data_type = static_cast<int>(wide);
+    fm.scale = 1.0;
+    fm.offset = 0.0;
+    fm.missing_fl32 = Radx::missingFl32;
+    fm.missing_int = 0;
+  }
+}
 } // namespace
 
 extern "C" {
@@ -514,7 +564,13 @@ int rio_vol_cfac(RioVolH vh, int rayIdx, RioCfac *out)
  * its original stored value untouched, so unedited gates -- and with them
  * whole unedited float fields -- stay bit-exact. A missing field is created
  * as SI16 (Radx scale 1/parm_scale, offset -parm_bias/parm_scale).
- * Returns 0 on success, 1 if the field is absent and !create, -1 on error. */
+ *
+ * An edited value an integer field's packing cannot hold (out of range, or
+ * landing on its missing value) is not dropped: the field is re-packed as
+ * FL32 (FL64 for SI32) on every ray of the volume, which holds every stored
+ * value exactly, and the in-place write keeps that representation.
+ * Returns 0 on success, 2 on success when the field was re-packed so,
+ * 1 if the field is absent and !create, -1 on error. */
 int rio_vol_put_ray_field_si16(RioVolH vh, int rayIdx, const char *name,
                                const char *units, int ngates,
                                double parm_scale, double parm_bias,
@@ -580,6 +636,23 @@ int rio_vol_put_ray_field_si16(RioVolH vh, int rayIdx, const char *name,
       fld->convertToFl32();
       dt = Radx::FL32;
     }
+
+    /* An edited value the field's integer packing cannot hold (an SI08
+     * field, or a tightly scaled one) must not be lost: re-pack the field
+     * as float across the whole volume, which keeps every stored value. */
+    int rc = 0;
+    if (int_packing_overflows(fld, q, changed, nq, bad, parm_bias, pscale)) {
+      Radx::DataType_t wide = dt == Radx::SI32 ? Radx::FL64 : Radx::FL32;
+      widen_field(h, fname, wide);
+      fprintf(stderr, "rio: edited %s values do not fit its %s packing; "
+              "field rewritten as %s\n", fname.c_str(),
+              Radx::dataTypeToStr(dt).c_str(),
+              Radx::dataTypeToStr(wide).c_str());
+      fld = ray->getField(fname);
+      dt = wide;
+      rc = 2;
+    }
+
     const double s = fld->getScale() != 0.0 ? fld->getScale() : 1.0;
     const double o = fld->getOffset();
     for (size_t i = 0; i < nq; i++) {
@@ -595,30 +668,23 @@ int rio_vol_put_ray_field_si16(RioVolH vh, int rayIdx, const char *name,
         case Radx::FL64:
           fld->getDataFl64()[i] = isbad ? fld->getMissingFl64() : phys;
           break;
-        case Radx::SI32: {
-          long long iv = (long long) floor((phys - o) / s + 0.5);
-          fld->getDataSi32()[i] =
-            (isbad || iv < -2147483647LL || iv > 2147483647LL)
-              ? fld->getMissingSi32() : static_cast<Radx::si32>(iv);
+        case Radx::SI32:
+          fld->getDataSi32()[i] = isbad ? fld->getMissingSi32()
+            : static_cast<Radx::si32>(floor((phys - o) / s + 0.5));
           break;
-        }
-        case Radx::SI16: {
-          long iv = (long) floor((phys - o) / s + 0.5);
-          fld->getDataSi16()[i] = (isbad || iv < -32767 || iv > 32767)
-              ? fld->getMissingSi16() : static_cast<Radx::si16>(iv);
+        case Radx::SI16:
+          fld->getDataSi16()[i] = isbad ? fld->getMissingSi16()
+            : static_cast<Radx::si16>(floor((phys - o) / s + 0.5));
           break;
-        }
-        case Radx::SI08: {
-          long iv = (long) floor((phys - o) / s + 0.5);
-          fld->getDataSi08()[i] = (isbad || iv < -127 || iv > 127)
-              ? fld->getMissingSi08() : static_cast<Radx::si08>(iv);
+        case Radx::SI08:
+          fld->getDataSi08()[i] = isbad ? fld->getMissingSi08()
+            : static_cast<Radx::si08>(floor((phys - o) / s + 0.5));
           break;
-        }
         default:
           break;
       }
     }
-    return 0;
+    return rc;
   } catch (...) { return -1; }
 }
 

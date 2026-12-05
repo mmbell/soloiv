@@ -189,6 +189,7 @@ int se_mangle_field(int arg, struct ui_command *cmds);
 int se_ucm_errlen(void);
 int se_ucm_cmdlen(void);
 void se_cull_setup_input(struct solo_str_mgmt **top_ssm);
+void se_flush_sweep(int radar_num);
 void dd_edd(int time_series, int automatic, int down, double d_ctr);
 void se_edit_summary(void);
 int se_gen_sweep_list(void);

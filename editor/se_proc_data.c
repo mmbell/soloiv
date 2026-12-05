@@ -16,6 +16,9 @@ static char vcid[] = "$Id$";
 # include <soloedit_protos.h>
 # include <soloiv_core_protos.h>
 # include <glib.h>
+# ifdef SOLOIV_IO_BACKEND_RADX
+# include <radar_io.h>
+# endif
 
 extern GString *gs_complaints;
 /*
@@ -99,6 +102,27 @@ void se_cull_setup_input(struct solo_str_mgmt **top_ssm)
 	      }
     }
 }
+/* c------------------------------------------------------------------------ */
+
+/* Write out (flush) the sweep an edit pass just finished, and pass on what
+ * the writer has to tell the user -- e.g. that a field had to be re-packed
+ * because an edited value did not fit the file's packing. Shown with
+ * sii_message: gs_complaints alone is not shown when the edit succeeds.
+ */
+void se_flush_sweep(int radar_num)
+{
+   dd_flush(radar_num);
+# ifdef SOLOIV_IO_BACKEND_RADX
+   {
+      const char *note = rio_last_write_notice();
+      if (note && *note) {
+	 g_string_append_printf (gs_complaints, "%s\n", note);
+	 sii_message (note);
+      }
+   }
+# endif
+}
+
 /* c------------------------------------------------------------------------ */
 
 void dd_edd(int time_series, int automatic, int down, double d_ctr)
@@ -355,7 +379,7 @@ void dd_edd(int time_series, int automatic, int down, double d_ctr)
 	 }
 	    
 	 if(ddswp_last_ray(usi)) { /* end of current sweep */
-	    dd_flush(usi->radar_num);	 
+	    se_flush_sweep(usi->radar_num);
 	 }
 	 if(usi->ray_num <= 1) {
 	    sp_sweep_file_check(usi->directory, usi->filename);

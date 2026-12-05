@@ -95,6 +95,11 @@ int rio_write_ray(struct dd_general_info *dgi);
  * read re-opens the file. Returns 0 on success. */
 int rio_write_sweep_end(struct dd_general_info *dgi);
 
+/* A notice for the user from the last rio_write_sweep_end ("" if none):
+ * e.g. a field re-packed as float because an edited value did not fit its
+ * integer packing in the file. Valid until the next rio_write_sweep_end. */
+const char *rio_last_write_notice(void);
+
 /* True if this dgi's sweep is being read through the Radx backend (and so
  * should also be written through it). */
 int rio_is_managed(struct dd_general_info *dgi);
@@ -187,7 +192,8 @@ int     rio_vol_cfac(RioVolH vh, int rayIdx, RioCfac *out);
  * int16 gates q (q = phys * parm_scale + parm_bias, `bad` = deleted). The
  * field keeps its native type/scale; a gate whose original re-quantizes to
  * q[i] keeps its original stored value; gates at or past ngates are left
- * as they are. 0 ok, 1 absent and !create, -1 err. */
+ * as they are. An edited value the native packing cannot hold re-packs the
+ * field as float, vol-wide (returns 2). 0 ok, 1 absent and !create, -1 err.*/
 int  rio_vol_put_ray_field_si16(RioVolH vh, int rayIdx, const char *name,
                                 const char *units, int ngates,
                                 double parm_scale, double parm_bias,

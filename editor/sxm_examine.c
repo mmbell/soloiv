@@ -271,7 +271,7 @@ void sxm_apply_changez(int frme)
 	      dd_dump_ray(dgi);	/* to a new output file */
 	    
 	if(time_series && ddswp_last_ray(usi)) { /* end of current sweep */
-	    dd_flush(usi->radar_num);	 
+	    se_flush_sweep(usi->radar_num);
 	}
 	if(usi->ray_num <= 1) {
 	    sp_sweep_file_check(usi->directory, usi->filename);
@@ -288,7 +288,7 @@ void sxm_apply_changez(int frme)
 	   dgi->new_sweep = dgi->new_vol = NO;
 	}
     }
-    dd_flush(usi->radar_num);
+    se_flush_sweep(usi->radar_num);
     seds->time_modified = time_now();
 #ifdef SOLOIV_IO_BACKEND_RADX
     /* As after an edit Do It: the sweep is rewritten in place, and the rio
