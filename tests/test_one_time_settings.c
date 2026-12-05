@@ -268,6 +268,20 @@ static void fill_two_spikes(void)
     s[40] = s[41] = edcmd_scale(dgi, "VEL", 8.0);
 }
 
+/* spikes at gates 34 and 43 (see the "3 after 5" row) */
+static void fill_far_spikes(void)
+{
+    short *s = fld("VEL", NULL);
+    int g;
+    for (g = 0; g < ngates; g++) s[g] = edcmd_scale(dgi, "VEL", 0.0);
+    s[34] = s[43] = edcmd_scale(dgi, "VEL", 8.0);
+}
+static int gate43_removed(void)
+{
+    short bad, *s = fld("VEL", &bad);
+    return s[43] == bad;
+}
+
 #define GLITCH "flag-glitches in VEL\nassert-bad-flags in VEL"
 #define FRECKLE "flag-freckles in VEL\nassert-bad-flags in VEL"
 
@@ -294,10 +308,19 @@ static Row rows[] = {
    GLITCH, fill_spike, spike_kept },
   { "deglitch-min-gates", "deglitch-threshold is 5", "deglitch-min-gates is 4", "deglitch-m is 4",
    GLITCH, fill_spike_holes, spike_removed },
- /* last: flag-glitches keeps a static queue that only ever grows, so a
-  * smaller radius after a larger one is not a clean experiment */
  { "deglitch-radius", "deglitch-threshold is 7", "deglitch-radius is 5",
    "deglitch-ra is 5", GLITCH, fill_two_spikes, spike_removed },
+ /* flag-glitches keeps a static ring buffer that only ever grows.  The row
+  * above leaves it sized for radius 5 (11 values); this row's baseline runs
+  * radius 3 (the default) afterwards, so its window must still be 7 wide.
+  * Spikes at gates 34 and 43, threshold 1: gate 43's 7-wide window (40-46)
+  * does not reach gate 34, so the baseline does not flag it.  Indexing the
+  * ring modulo its capacity (11) instead of the window leaves gate 34 in the
+  * running sum, and the baseline wrongly flags gate 43; radius 5 (an 11-wide
+  * window) genuinely does. */
+ { "deglitch-radius (3 after 5)", "deglitch-threshold is 1",
+   "deglitch-radius is 5", "deglitch-ra is 5",
+   GLITCH, fill_far_spikes, gate43_removed },
 };
 
 /* ---- driver -------------------------------------------------------------- */
