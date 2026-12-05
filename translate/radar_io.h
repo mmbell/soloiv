@@ -92,8 +92,13 @@ int rio_write_ray(struct dd_general_info *dgi);
  * name, in the source's own format (CfRadial-1 / CfRadial-2 / DORADE; whole
  * multi-sweep volumes included). Rays of the edited sweep that were never
  * written are dropped. Always drops the read cache afterwards, so the next
- * read re-opens the file. Returns 0 on success. */
+ * read re-opens the file. Returns 0 when written, 1 when there was nothing
+ * to write, -1 when the write failed (see rio_last_write_error). */
 int rio_write_sweep_end(struct dd_general_info *dgi);
+
+/* Why the last rio_write_sweep_end failed: "<path>: <reason>" ("" if it
+ * did not). Valid until the next rio_write_sweep_end. */
+const char *rio_last_write_error(void);
 
 /* A notice for the user from the last rio_write_sweep_end ("" if none):
  * e.g. a field re-packed as float because an edited value did not fit its
@@ -201,9 +206,10 @@ int  rio_vol_put_ray_field_si16(RioVolH vh, int rayIdx, const char *name,
 int  rio_vol_remove_ray_field(RioVolH vh, int rayIdx, const char *name);
 void rio_vol_mark_written(RioVolH vh, int rayIdx);
 /* Write the vol over `path` in its source format, dropping the never-written
- * rays of sweep sweep_idx. 0 ok, 1 nothing written, -1 error. The handle
- * must be closed afterwards. */
-int  rio_vol_write_inplace(RioVolH vh, const char *path, int sweep_idx);
+ * rays of sweep sweep_idx. 0 ok, 1 nothing written, -1 error (Radx's error
+ * text in err[errcap], if err). The handle must be closed afterwards. */
+int  rio_vol_write_inplace(RioVolH vh, const char *path, int sweep_idx,
+                           char *err, int errcap);
 
 /* Radx::DataType_t mirror (must match Radx/Radx.hh ordering). */
 enum {

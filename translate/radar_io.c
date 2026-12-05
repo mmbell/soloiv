@@ -75,6 +75,7 @@ struct rio_state {
 
 /* What the last rio_write_sweep_end has to tell the user (see radar_io.h). */
 static char rio_notice[512];
+static char rio_error[1024];
 
 static struct rio_state *rio_get_state(struct dd_general_info *dgi)
 {
@@ -877,7 +878,8 @@ int rio_write_sweep_end(struct dd_general_info *dgi)
   int rc;
 
   rio_notice[0] = '\0';
-  if (!st || !st->vol || !st->dirty) return -1;
+  rio_error[0] = '\0';
+  if (!st || !st->vol || !st->dirty) return 1;      /* nothing to write */
   /* Same name as the source, in the (possibly redirected) output dir. */
   base = strrchr(st->path, '/');
   base = base ? base + 1 : st->path;
@@ -888,10 +890,17 @@ int rio_write_sweep_end(struct dd_general_info *dgi)
   else
     snprintf(path, sizeof(path), "%s", st->path);
 
-  rc = rio_vol_write_inplace(st->vol, path, st->swp_index);
-  if (rc < 0)
-    fprintf(stderr, "rio_write_sweep_end: write failed for %s\n", path);
-  else if (rc == 0 && st->repacked[0])
+  {
+    char err[768];
+    rc = rio_vol_write_inplace(st->vol, path, st->swp_index, err,
+                               (int) sizeof(err));
+    if (rc < 0) {
+      snprintf(rio_error, sizeof(rio_error), "%s: %s", path,
+               err[0] ? err : "write failed");
+      fprintf(stderr, "rio_write_sweep_end: write failed for %s\n", path);
+    }
+  }
+  if (rc == 0 && st->repacked[0])
     snprintf(rio_notice, sizeof(rio_notice),
              "%s: edited values of %s did not fit the field's packing in the"
              " file; it was rewritten as floating point", base, st->repacked);
@@ -899,10 +908,15 @@ int rio_write_sweep_end(struct dd_general_info *dgi)
   /* The written vol is no longer usable (and, if the write failed, no longer
    * what is on disk): always re-read from disk next time. */
   rio_invalidate_read(dgi);
-  return rc < 0 ? rc : 0;
+  return rc;
 }
 
 const char *rio_last_write_notice(void)
 {
   return rio_notice;
+}
+
+const char *rio_last_write_error(void)
+{
+  return rio_error;
 }

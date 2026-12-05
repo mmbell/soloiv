@@ -43,7 +43,7 @@ void dd_uf_conv();
 void dd_loop_ground_echo();
 void dd_mrd_conv();
 void dd_shane_conv();
-void dd_flush();
+int dd_flush();
 void dd_get_difs();
 void dd_input_strings();
 void etl_dd_conv();

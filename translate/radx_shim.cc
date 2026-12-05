@@ -733,10 +733,12 @@ void rio_vol_mark_written(RioVolH vh, int rayIdx)
  *     exact path (Radx writes a tmp file and renames it into place).
  *
  * Returns 0 on success, 1 if no ray of the sweep was written (nothing is
- * written), -1 on error. After this call the handle must be closed, not
+ * written), -1 on error (the Radx error text is copied to err). After this call the handle must be closed, not
  * reused: the writers reorganise the vol's field storage. */
-int rio_vol_write_inplace(RioVolH vh, const char *path, int sweep_idx)
+int rio_vol_write_inplace(RioVolH vh, const char *path, int sweep_idx,
+                          char *err, int errcap)
 {
+  if (err && errcap > 0) err[0] = '\0';
   if (!vh || !path) return -1;
   try {
     RioVol *h = static_cast<RioVol *>(vh);
@@ -796,11 +798,18 @@ int rio_vol_write_inplace(RioVolH vh, const char *path, int sweep_idx)
     h->spent = true;
     int rc = f.writeToPath(v, std::string(path));
     if (rc != 0) {
-      fprintf(stderr, "rio_vol_write_inplace: %s\n", f.getErrStr().c_str());
+      std::string e = f.getErrStr();
+      fprintf(stderr, "rio_vol_write_inplace: %s\n", e.c_str());
+      while (!e.empty() && (e.back() == '\n' || e.back() == ' '))
+        e.pop_back();
+      if (err && errcap > 0) copy_str(err, (size_t) errcap, e);
       return -1;
     }
     return 0;
-  } catch (...) { return -1; }
+  } catch (...) {
+    if (err && errcap > 0) copy_str(err, (size_t) errcap, "exception");
+    return -1;
+  }
 }
 
 } /* extern "C" */

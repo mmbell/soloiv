@@ -257,7 +257,7 @@ void dd_set_unique_vol_id(void);
 int dd_sizeof_prev_file(void);
 void dd_dump_headers(struct dd_general_info *dgi);
 void dd_dump_ray(struct dd_general_info *dgi);
-void dd_flush(int flush_radar_num);
+int dd_flush(int flush_radar_num);
 void dd_insert_headers(struct dd_general_info *dgi);
 void dd_new_vol(struct dd_general_info *dgi);
 

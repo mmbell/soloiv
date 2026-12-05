@@ -215,13 +215,16 @@ void dd_dump_ray(struct dd_general_info *dgi)
 }
 /* c------------------------------------------------------------------------ */
 
-void dd_flush(int flush_radar_num)
+int dd_flush(int flush_radar_num)
 {
     /*
      * dump out the partially filled buffer for the current
      * sweep and close the file
+     *
+     * returns 0, or -1 if writing a Radx-managed sweep failed (the
+     * reason is in rio_last_write_error)
      */
-    int ii, jj, nn;
+    int ii, jj, nn, rc = 0;
     /* dir: a directory_name (88) plus '/'; str/str2: dir + a file name */
     char dir[128], str[256], str2[256];
     struct dd_input_sweepfiles_v3 *dis;
@@ -251,7 +254,8 @@ void dd_flush(int flush_radar_num)
 
 #ifdef SOLOIV_IO_BACKEND_RADX
 	if (rio_is_managed(dgi)) {    /* finalize the Radx-assembled volume */
-	    rio_write_sweep_end(dgi);
+	    if (rio_write_sweep_end(dgi) < 0)
+		rc = -1;
 	    continue;
 	}
 #endif
@@ -362,6 +366,7 @@ void dd_flush(int flush_radar_num)
     if( flush_radar_num == DD_FLUSH_ALL ) {
 	dd_tape(dgi, DD_FLUSH_ALL);
     }
+    return rc;
 }
 /* c------------------------------------------------------------------------ */
 

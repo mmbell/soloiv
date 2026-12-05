@@ -277,8 +277,10 @@ static gchar *teg_collect_messages(void)
 }
 
 /* Open the Editor for `frame`, type `fer_text` into its for-each-ray box
- * and click "OK Do It!". The Editor (and its widgets) is created once. */
-static void teg_do_it(int frame, const char *fer_text)
+ * and click "OK Do It!". The Editor (and its widgets) is created once.
+ * Returns the text of the message popups the Do It raised (g_free), which
+ * are closed. */
+static gchar *teg_do_it_msgs(int frame, const char *fer_text)
 {
     GtkWidget *win, *text, *button;
     GtkTextBuffer *buf;
@@ -300,12 +302,16 @@ static void teg_do_it(int frame, const char *fer_text)
      * a realized button): runs sii_edit_menu_cb with EDIT_DO_IT. */
     g_signal_emit_by_name(button, "clicked");
     test_app_runner_pump(30);
-    {
-        gchar *m = teg_collect_messages();
-        if (*m)
-            g_printerr("editor message popups after Do It: %s\n", m);
-        g_free(m);
-    }
+    return teg_collect_messages();
+}
+
+/* teg_do_it_msgs, with any popup text just logged. */
+static void teg_do_it(int frame, const char *fer_text)
+{
+    gchar *m = teg_do_it_msgs(frame, fer_text);
+    if (*m)
+        g_printerr("editor message popups after Do It: %s\n", m);
+    g_free(m);
 }
 
 /* Name of the one non-hidden file in dir whose name starts with `prefix`

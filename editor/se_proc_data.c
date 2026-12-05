@@ -105,15 +105,26 @@ void se_cull_setup_input(struct solo_str_mgmt **top_ssm)
 /* c------------------------------------------------------------------------ */
 
 /* Write out (flush) the sweep an edit pass just finished, and pass on what
- * the writer has to tell the user -- e.g. that a field had to be re-packed
- * because an edited value did not fit the file's packing. Shown with
- * sii_message: gs_complaints alone is not shown when the edit succeeds.
+ * the writer has to tell the user: that the write failed (the file is left
+ * as it was), or e.g. that a field had to be re-packed because an edited
+ * value did not fit the file's packing. Shown with sii_message:
+ * gs_complaints alone is not shown when the edit succeeds.
+ * Returns 0, or -1 if the write failed.
  */
-void se_flush_sweep(int radar_num)
+int se_flush_sweep(int radar_num)
 {
-   dd_flush(radar_num);
+   int rc = dd_flush(radar_num);
 # ifdef SOLOIV_IO_BACKEND_RADX
-   {
+   if (rc < 0) {
+      const char *err = rio_last_write_error();
+      gchar *msg = g_strdup_printf
+	("The edit was NOT saved; the file is unchanged.\n%s\n"
+	 , (err && *err) ? err : "write failed");
+      g_string_append (gs_complaints, msg);
+      sii_message (msg);
+      g_free (msg);
+   }
+   else {
       const char *note = rio_last_write_notice();
       if (note && *note) {
 	 g_string_append_printf (gs_complaints, "%s\n", note);
@@ -121,6 +132,7 @@ void se_flush_sweep(int radar_num)
       }
    }
 # endif
+   return rc;
 }
 
 /* c------------------------------------------------------------------------ */
@@ -131,6 +143,7 @@ void dd_edd(int time_series, int automatic, int down, double d_ctr)
    int ii, jj, mm, nn, nc,  mark, nx, g1, g2, num_segments=0, bflag;
    int boundary_exists, not_aligned, shift_bnd, old_usi_swp_count=-1;
    int new_bnd, size, airborne, stopped = NO;
+   int nflushed = 0, write_failed = NO;
    struct bnd_point_mgmt *bpm;
    static int count=0;
    static char *cptrs[32], *deep6=0;
@@ -379,7 +392,13 @@ void dd_edd(int time_series, int automatic, int down, double d_ctr)
 	 }
 	    
 	 if(ddswp_last_ray(usi)) { /* end of current sweep */
-	    se_flush_sweep(usi->radar_num);
+	    if(se_flush_sweep(usi->radar_num) < 0) {
+	       /* the sweep could not be written: stop here */
+	       write_failed = YES;
+	       seds->punt = YES;
+	       break;
+	    }
+	    nflushed++;
 	 }
 	 if(usi->ray_num <= 1) {
 	    sp_sweep_file_check(usi->directory, usi->filename);
@@ -398,6 +417,11 @@ void dd_edd(int time_series, int automatic, int down, double d_ctr)
 
    dis->editing = NO;
 
+   if(write_failed && !nflushed) {
+      /* nothing reached the disk: this pass modified nothing (so the Do It
+       * leaves no undo entry and triggers no re-read) */
+      seds->modified = NO;
+   }
    if(seds->punt)
      return;
    seds->finish_up = YES;
