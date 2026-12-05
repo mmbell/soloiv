@@ -40,6 +40,11 @@ static char vcid[] = "$Id$";
 # include <stdlib.h>
 # include "FieldRadar.h"
 # include "radar_io.h"
+# include <stddef.h>
+
+/* DORADE blocks need not be 4-byte aligned in the read buffer (e.g. after an
+ * odd-length compressed RDAT), so a block's length is read with memcpy. */
+# define GD_SIZEOF_OFFSET offsetof(struct generic_descriptor, sizeof_struct)
 
 # ifndef notyet
 #   include <piraq/piraqx.h>
@@ -121,11 +126,11 @@ int dd_absorb_header_info(DGI_PTR dgi)
     for(;;) {
 	loop_count++;
 	gd = (struct generic_descriptor *)dgi->in_next_block;
-	gdsos = (uint32_t)gd->sizeof_struct;
+	memcpy(&gdsos, (char *)gd + GD_SIZEOF_OFFSET, sizeof(gdsos)); /* may be unaligned */
 
 	if(gdsos > MAX_REC_SIZE) {
 	   gottaSwap = YES;
-	   swack4(&gd->sizeof_struct, &gdsos);
+	   swack4((char *)gd + GD_SIZEOF_OFFSET, &gdsos);
 	}
 	if(gdsos < sizeof(struct generic_descriptor) ||
 	   gdsos > MAX_REC_SIZE) {
@@ -470,11 +475,11 @@ int dd_absorb_ray_info(DGI_PTR dgi)
 	gd = (struct generic_descriptor *)dgi->in_next_block;
 
 	if(dgi->buf_bytes_left >= sizeof(struct generic_descriptor)) {
-	   gdsos = (uint32_t)gd->sizeof_struct;
+	   memcpy(&gdsos, (char *)gd + GD_SIZEOF_OFFSET, sizeof(gdsos)); /* may be unaligned */
 
 	   if(gdsos > MAX_REC_SIZE) {
 	      gottaSwap = YES;
-	      swack4(&gd->sizeof_struct, &gdsos);
+	      swack4((char *)gd + GD_SIZEOF_OFFSET, &gdsos);
 	   }
 	}
 	else { gdsos = 0; }
@@ -526,11 +531,11 @@ int dd_absorb_ray_info(DGI_PTR dgi)
 	    dis->MB += BYTES_TO_MB(len);
 	    dis->rec_count++;
 	    gd = (struct generic_descriptor *)dgi->in_next_block;
-	    gdsos = (uint32_t)gd->sizeof_struct;
+	    memcpy(&gdsos, (char *)gd + GD_SIZEOF_OFFSET, sizeof(gdsos)); /* may be unaligned */
 
 	    if(gdsos > MAX_REC_SIZE) {
 	       gottaSwap = YES;
-	       swack4(&gd->sizeof_struct, &gdsos);
+	       swack4((char *)gd + GD_SIZEOF_OFFSET, &gdsos);
 	    }
 	}
 
@@ -843,7 +848,7 @@ int dd_absorb_seds(DGI_PTR dgi, int gottaSwap)
 
     if(gottaSwap) {
        gd = (struct generic_descriptor *)dgi->seds;
-       swack4(&gd->sizeof_struct, &gdsos);
+       swack4((char *)gd + GD_SIZEOF_OFFSET, &gdsos);
        gd->sizeof_struct = gdsos;
     }
     /*
@@ -1537,10 +1542,10 @@ int dd_read_ray_for_dynamic_angle_table(DGI_PTR dgi, int rayNum)
     gd = (struct generic_descriptor *)_in_next_block;
     
     if(_buf_bytes_left >= sizeof(struct generic_descriptor)) {
-      gdsos = (uint32_t)gd->sizeof_struct;
+      memcpy(&gdsos, (char *)gd + GD_SIZEOF_OFFSET, sizeof(gdsos)); /* may be unaligned */
       if(gdsos > MAX_REC_SIZE) {
         gottaSwap = YES;
-        swack4(&gd->sizeof_struct, &gdsos);
+        swack4((char *)gd + GD_SIZEOF_OFFSET, &gdsos);
       }
     }
     else { gdsos = 0; }
@@ -1584,11 +1589,11 @@ int dd_read_ray_for_dynamic_angle_table(DGI_PTR dgi, int rayNum)
       }
       
       gd = (struct generic_descriptor *)_in_next_block;
-      gdsos = (uint32_t)gd->sizeof_struct;
+      memcpy(&gdsos, (char *)gd + GD_SIZEOF_OFFSET, sizeof(gdsos)); /* may be unaligned */
       
       if(gdsos > MAX_REC_SIZE) {
         gottaSwap = YES;
-        swack4(&gd->sizeof_struct, &gdsos);
+        swack4((char *)gd + GD_SIZEOF_OFFSET, &gdsos);
       }
 
     } /* done refreshing read buffer */

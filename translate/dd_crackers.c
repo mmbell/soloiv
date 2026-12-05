@@ -2519,6 +2519,8 @@ void crackers(char *srs, char *dst, const int item_count, const int ndx_cnt, int
 
       }
       itm += *(row + skp_ndx);
+      if(itm >= item_count)	/* done: don't read the row past the table */
+	break;
       row = tbl + itm * ndx_cnt;
       ss = srs + (*(row + srs_ndx));
       tt = dst + (*(row + dst_ndx));
@@ -2558,6 +2560,8 @@ void piraq_crackers(char *srs, char *dst, int item_count, int ndx_cnt, int *tbl,
 
       }
       itm += *(row + skp_ndx);
+      if(itm >= item_count)	/* done: don't read the row past the table */
+	break;
       row = tbl + itm * ndx_cnt;
       ss = srs + (*(row + srs_ndx));
       tt = dst + (*(row + dst_ndx));
