@@ -216,6 +216,10 @@ struct dd_general_info {
      * reader clamps it to the volume's sweep count. 0 for single-sweep files
      * and all DORADE files, so those paths are unaffected. */
     int rio_req_sweep;
+    /* Radx reader: YES when the file carries no altitude above ground level
+     * and asib->altitude_agl fell back to the MSL altitude (as soloii does).
+     * Commands that need the AGL (remove-surface) can say so. */
+    int rio_agl_missing;
     int version;		/* output version number */
     int vol_count;
     int vol_num;

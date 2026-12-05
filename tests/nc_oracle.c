@@ -34,6 +34,30 @@ int nco_nrays(const char *path)
     return (int)len;
 }
 
+/* Depth-first search for a 1-D variable `name` of length n. CfRadial-2 has
+ * both a root-level scalar altitude_agl (the volume's) and the per-ray one in
+ * sweep_NNNN/georeference; a per-ray series must come from the latter. */
+static int find_series_var(int ncid, const char *name, size_t n,
+                           int *gid, int *vid)
+{
+    int ngrps = 0, i, ndims, dimids[NC_MAX_VAR_DIMS], *gids;
+    size_t len = 0;
+    if (nc_inq_varid(ncid, name, vid) == NC_NOERR &&
+        nc_inq_varndims(ncid, *vid, &ndims) == NC_NOERR && ndims == 1) {
+        nc_inq_vardimid(ncid, *vid, dimids);
+        nc_inq_dimlen(ncid, dimids[0], &len);
+        if (len == n) { *gid = ncid; return 1; }
+    }
+    nc_inq_grps(ncid, &ngrps, NULL);
+    if (!ngrps) return 0;
+    gids = g_new(int, ngrps);
+    nc_inq_grps(ncid, &ngrps, gids);
+    for (i = 0; i < ngrps; i++)
+        if (find_series_var(gids[i], name, n, gid, vid)) { g_free(gids); return 1; }
+    g_free(gids);
+    return 0;
+}
+
 int nco_series(const char *path, const char *name, int nrays, float *out)
 {
     int ncid, gid, vid, ndims, i, ok = 0;
@@ -41,7 +65,8 @@ int nco_series(const char *path, const char *name, int nrays, float *out)
     size_t len = 1, start[1] = {0}, count[1];
 
     if (nc_open(path, NC_NOWRITE, &ncid) != NC_NOERR) return 0;
-    if (find_var(ncid, name, &gid, &vid)) {
+    if (find_series_var(ncid, name, (size_t)nrays, &gid, &vid) ||
+        find_var(ncid, name, &gid, &vid)) {
         nc_inq_varndims(gid, vid, &ndims);
         if (ndims == 0) {
             float v;

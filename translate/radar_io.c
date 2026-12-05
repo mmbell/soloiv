@@ -56,35 +56,22 @@ struct rio_state {
   int     sweep_nrays;
   int     cursor;           /* 0..sweep_nrays-1: next ray to read      */
   int     nfields;
-  rio_fmt_t src_fmt;        /* original on-disk format (for write-back) */
   RioRadar  radar;          /* captured radar/platform metadata         */
   int     radx_sweep_mode;  /* Radx::SweepMode_t of the source sweep    */
-};
-
-/* Per-DGI write state (in dgi->gpptr6): the RadxVol being assembled. */
-struct rio_write_state {
-  RioWVolH wvol;
-  /* Path of the file the last write produced. Radx names its output from the
-   * written volume's own times, so an edited sweep of a multi-sweep volume is
-   * written as a NEW per-sweep file and the caller cannot predict the name;
-   * the display needs it to re-point the frame at what was just written. */
-  char last_path[768];
+  /* Set by rio_write_ray once the cached vol holds edits that have not been
+   * written to disk (rio_write_sweep_end). A HALTed edit leaves it set, and
+   * the next rio_read_header then re-opens the file instead of serving the
+   * half-edited vol. */
+  int     dirty;
+  /* Per parm[] slot: the 8-char key it was given at header read and the full
+   * Radx field name behind it (long names are truncated in parm[]). */
+  char    src_key[MAX_PARMS][12];
+  char    src_name[MAX_PARMS][128];
 };
 
 static struct rio_state *rio_get_state(struct dd_general_info *dgi)
 {
   return (struct rio_state *) dgi->gpptr7;
-}
-
-static struct rio_write_state *rio_ensure_write_state(struct dd_general_info *dgi)
-{
-  struct rio_write_state *ws = (struct rio_write_state *) dgi->gpptr6;
-  if (!ws) {
-    ws = (struct rio_write_state *) malloc(sizeof(*ws));
-    memset(ws, 0, sizeof(*ws));
-    dgi->gpptr6 = (void *) ws;
-  }
-  return ws;
 }
 
 static struct rio_state *rio_ensure_state(struct dd_general_info *dgi)
@@ -244,28 +231,95 @@ static int rio_is_airborne(int radar_type)
          radar_type == AIR_NOSE;
 }
 
-/* Populate dds->ryib + dds->asib from a Radx ray and compute the derived
- * radar_angles (ra) using the same Testud georef the legacy DORADE reader
- * uses, so beam positioning is identical for ground and airborne data. */
-static void rio_fill_ray_angles(struct dd_general_info *dgi, const RioRay *ray)
+/* Radx marks an absent metadata value with -9999. */
+#define RIO_MISSING(v) ((v) <= -9990.0)
+/* soloii's "no value" sentinel for vertical velocity / vertical wind, as
+ * tested by dd_ac_vel and the wind-removal code. */
+#define RIO_ABSENT_SOLOII -999.0f
+
+static float rio_or(double v, float fallback)
+{
+  return RIO_MISSING(v) ? fallback : (float) v;
+}
+
+/* Load the correction factors for volume ray rayIdx into dds->cfac: the
+ * ray's own factors, else the volume's. An external CFAC file (the legacy
+ * DEFAULT_CFAC_FILE(S) / CFAC_FILE(S) overrides, applied in rio_read_header
+ * and flagged by dgi->ignore_cfacs) wins over the file's. Must run before
+ * dd_radar_angles, which applies them. */
+static void rio_load_cfac(struct dd_general_info *dgi, struct rio_state *st,
+                          int rayIdx)
+{
+  struct correction_d *c = dgi->dds->cfac;
+  RioCfac rc;
+  if (dgi->ignore_cfacs) return;
+  if (rio_vol_cfac(st->vol, rayIdx, &rc) < 0)
+    memset(&rc, 0, sizeof(rc));
+  c->azimuth_corr = rio_or(rc.azimuth, 0.f);
+  c->elevation_corr = rio_or(rc.elevation, 0.f);
+  c->range_delay_corr = rio_or(rc.range, 0.f);
+  c->longitude_corr = rio_or(rc.longitude, 0.f);
+  c->latitude_corr = rio_or(rc.latitude, 0.f);
+  c->pressure_alt_corr = rio_or(rc.pressure_alt, 0.f);
+  c->radar_alt_corr = rio_or(rc.altitude, 0.f);
+  c->ew_gndspd_corr = rio_or(rc.ew_vel, 0.f);
+  c->ns_gndspd_corr = rio_or(rc.ns_vel, 0.f);
+  c->vert_vel_corr = rio_or(rc.vert_vel, 0.f);
+  c->heading_corr = rio_or(rc.heading, 0.f);
+  c->roll_corr = rio_or(rc.roll, 0.f);
+  c->pitch_corr = rio_or(rc.pitch, 0.f);
+  c->drift_corr = rio_or(rc.drift, 0.f);
+  c->rot_angle_corr = rio_or(rc.rotation, 0.f);
+  c->tilt_corr = rio_or(rc.tilt, 0.f);
+}
+
+/* Fill the georeference block (dds->asib) from a Radx ray. Radx's -9999
+ * "missing" never reaches the asib: vertical velocity / vertical wind become
+ * soloii's -999 "absent" sentinel, horizontal winds and change rates become
+ * 0, and a missing altitude AGL falls back to the MSL altitude (as soloii's
+ * generic reader does), noted in dgi->rio_agl_missing. */
+static void rio_fill_asib(struct dd_general_info *dgi, const RioRay *ray)
+{
+  struct platform_i *a = dgi->dds->asib;
+  a->latitude = (float) ray->georef_lat;
+  a->longitude = (float) ray->georef_lon;
+  a->altitude_msl = (float) ray->georef_alt_km;
+  if (RIO_MISSING(ray->altitude_agl_km)) {
+    a->altitude_agl = a->altitude_msl;
+    dgi->rio_agl_missing = YES;
+  } else {
+    a->altitude_agl = (float) ray->altitude_agl_km;
+  }
+  a->heading = (float) ray->heading;
+  a->roll = (float) ray->roll;
+  a->pitch = (float) ray->pitch;
+  a->drift_angle = (float) ray->drift;
+  a->rotation_angle = (float) ray->rotation;
+  a->tilt = (float) ray->tilt;
+  a->ew_velocity = rio_or(ray->ew_velocity, 0.f);
+  a->ns_velocity = rio_or(ray->ns_velocity, 0.f);
+  a->vert_velocity = rio_or(ray->vert_velocity, RIO_ABSENT_SOLOII);
+  a->ew_horiz_wind = rio_or(ray->ew_wind, 0.f);
+  a->ns_horiz_wind = rio_or(ray->ns_wind, 0.f);
+  a->vert_wind = rio_or(ray->vert_wind, RIO_ABSENT_SOLOII);
+  a->heading_change = rio_or(ray->heading_rate, 0.f);
+  a->pitch_change = rio_or(ray->pitch_rate, 0.f);
+}
+
+/* Populate dds->ryib + dds->asib (+ cfac) from Radx volume ray rayIdx and
+ * compute the derived radar_angles (ra) using the same Testud georef the
+ * legacy DORADE reader uses, so beam positioning is identical for ground and
+ * airborne data. */
+static void rio_fill_ray_angles(struct dd_general_info *dgi,
+                                struct rio_state *st, int rayIdx,
+                                const RioRay *ray)
 {
   DDS_PTR dds = dgi->dds;
   dds->ryib->azimuth = (float) ray->az_deg;
   dds->ryib->elevation = (float) ray->el_deg;
-  if (ray->has_georef) {
-    dds->asib->latitude = (float) ray->georef_lat;
-    dds->asib->longitude = (float) ray->georef_lon;
-    dds->asib->altitude_msl = (float) ray->georef_alt_km;
-    dds->asib->heading = (float) ray->heading;
-    dds->asib->roll = (float) ray->roll;
-    dds->asib->pitch = (float) ray->pitch;
-    dds->asib->drift_angle = (float) ray->drift;
-    dds->asib->rotation_angle = (float) ray->rotation;
-    dds->asib->tilt = (float) ray->tilt;
-    dds->asib->ew_velocity = (float) ray->ew_velocity;
-    dds->asib->ns_velocity = (float) ray->ns_velocity;
-    dds->asib->vert_velocity = (float) ray->vert_velocity;
-  }
+  if (ray->has_georef)
+    rio_fill_asib(dgi, ray);
+  rio_load_cfac(dgi, st, rayIdx);
   dd_radar_angles(dds->asib, dds->cfac, dds->ra, dgi);
 }
 
@@ -340,7 +394,7 @@ static int rio_build_rotang(struct dd_general_info *dgi, struct rio_state *st,
     RioRay r;
     if (rio_vol_ray(st->vol, st->sweep_start_ray + ii, &r) != 0)
       return -1;
-    rio_fill_ray_angles(dgi, &r);
+    rio_fill_ray_angles(dgi, st, st->sweep_start_ray + ii, &r);
     entry->rotation_angle = (float) dd_rotation_angle(dgi);
     entry->offset = ii;
     entry->size = 0;
@@ -379,11 +433,13 @@ int rio_read_header(struct dd_general_info *dgi)
   snprintf(path, sizeof(path), "%s%s", dgi->directory_name,
            dgi->sweep_file_name);
 
-  /* Open (or reuse) the cached volume. */
-  if (st->vol && strcmp(st->path, path) != 0) {
+  /* Open (or reuse) the cached volume. A vol holding unwritten edits (a
+   * HALTed edit pass) is never reused: re-read the file from disk. */
+  if (st->vol && (strcmp(st->path, path) != 0 || st->dirty)) {
     rio_vol_close(st->vol);
     st->vol = NULL;
   }
+  st->dirty = 0;
   if (!st->vol) {
     st->vol = rio_vol_open(path);
     if (!st->vol) {
@@ -413,7 +469,6 @@ int rio_read_header(struct dd_general_info *dgi)
   st->sweep_start_ray = sw.start_ray;
   st->sweep_nrays = sw.nrays;
   st->cursor = 0;
-  st->src_fmt = rio_sniff(path);
   st->radar = radar;
   st->radx_sweep_mode = sw.sweep_mode;
 
@@ -449,17 +504,47 @@ int rio_read_header(struct dd_general_info *dgi)
   dds->radd->radar_altitude = (float) radar.alt_km;
   dds->radd->eff_unamb_vel = (float) radar.nyquist_mps;
   dds->radd->eff_unamb_range = (float) radar.unambig_range_km;
+  dds->radd->horz_beam_width = rio_or(radar.beam_width_h_deg, 0.f);
+  dds->radd->vert_beam_width = rio_or(radar.beam_width_v_deg, 0.f);
   dds->radd->data_compress = 0;
 
+  /* ---- correction factors ---- */
+  /* As the legacy reader does on CFAC: an external default CFAC file
+   * (DEFAULT_CFAC_FILE[S]), or CFAC_FILE[S] / ELD_CFAC_FILES, wins over the
+   * file's own factors; otherwise the file's are loaded per ray. */
+  memset(dds->cfac, 0, sizeof(*dds->cfac));
+  strncpy(dds->cfac->correction_des, "CFAC", 4);
+  dds->cfac->correction_des_length = sizeof(*dds->cfac);
+  dgi->ignore_cfacs = NO;
+  {
+    char *cf = getenv("DEFAULT_CFAC_FILES");
+    struct cfac_wrap *cfw;
+    if (!cf) cf = getenv("DEFAULT_CFAC_FILE");
+    if (cf) {
+      printf("Absorbing CFAC file\n");
+      dd_absorb_cfac(cf, dgi->radar_name, dds->cfac);
+      dgi->ignore_cfacs = YES;
+    } else if ((cfw = ddswp_nab_cfacs(dgi->radar_name))) {
+      for (; cfw; cfw = cfw->next) {
+        if (strstr("default", cfw->frib_file_name)) {
+          memcpy(dds->cfac, cfw->cfac, sizeof(*cfw->cfac));
+          dgi->ignore_cfacs = YES;
+          break;
+        }
+      }
+    }
+  }
+  rio_load_cfac(dgi, st, sw.start_ray);
+
   /* ---- platform (georef / ground location) ---- */
+  dgi->rio_agl_missing = NO;
   if (ray0.has_georef) {
-    dds->asib->latitude = (float) ray0.georef_lat;
-    dds->asib->longitude = (float) ray0.georef_lon;
-    dds->asib->altitude_msl = (float) ray0.georef_alt_km;
+    rio_fill_asib(dgi, &ray0);
   } else {
     dds->asib->latitude = (float) radar.lat_deg;
     dds->asib->longitude = (float) radar.lon_deg;
     dds->asib->altitude_msl = (float) radar.alt_km;
+    dds->asib->altitude_agl = (float) radar.alt_km;
   }
 
   /* ---- cell vector (range geometry) ---- */
@@ -495,10 +580,10 @@ int rio_read_header(struct dd_general_info *dgi)
   str_terminate(dds->swib->radar_name, radar.instrument, 8);
   {
     RioRay rlast;
-    rio_fill_ray_angles(dgi, &ray0);
+    rio_fill_ray_angles(dgi, st, sw.start_ray, &ray0);
     dds->swib->start_angle = (float) dd_rotation_angle(dgi);
     if (rio_vol_ray(st->vol, sw.start_ray + sw.nrays - 1, &rlast) == 0) {
-      rio_fill_ray_angles(dgi, &rlast);
+      rio_fill_ray_angles(dgi, st, sw.start_ray + sw.nrays - 1, &rlast);
       dds->swib->stop_angle = (float) dd_rotation_angle(dgi);
     }
   }
@@ -529,10 +614,19 @@ int rio_read_header(struct dd_general_info *dgi)
     RioField fm;
     float scale = 100.0f, bias = 0.0f;
     struct parameter_d *parm = dds->parm[pn];
+    const char *full;
     if (rio_vol_field(st->vol, pn, &fm) != 0) continue;
     rio_pick_scale(&fm, &scale, &bias);
 
     str_terminate(parm->parameter_name, fm.name, 8);
+    /* Remember which source field this slot holds, by full name, so the
+     * writer can put edits back under it (and tell a slot the editor has
+     * re-used for a new field from the source field it replaced). */
+    full = rio_vol_field_name(st->vol, pn);
+    snprintf(st->src_key[pn], sizeof(st->src_key[pn]), "%s",
+             parm->parameter_name);
+    snprintf(st->src_name[pn], sizeof(st->src_name[pn]), "%s",
+             full ? full : fm.name);
     str_terminate(parm->param_units, fm.units, 8);
     parm->binary_format = DD_16_BITS;
     parm->parameter_scale = scale;
@@ -587,7 +681,7 @@ int rio_read_ray(struct dd_general_info *dgi)
   if (rio_vol_ray(st->vol, rayIdx, &ray) != 0) return 0;
 
   /* ---- ray info (az/el, platform georef, derived radar angles) ---- */
-  rio_fill_ray_angles(dgi, &ray);
+  rio_fill_ray_angles(dgi, st, rayIdx, &ray);
   dds->ryib->sweep_num = dds->swib->sweep_num;
   dds->ryib->ray_status = 0;
 
@@ -657,12 +751,6 @@ void rio_seek_ray(struct dd_general_info *dgi, int ray_index)
 void rio_close(struct dd_general_info *dgi)
 {
   struct rio_state *st = rio_get_state(dgi);
-  struct rio_write_state *ws = (struct rio_write_state *) dgi->gpptr6;
-  if (ws) {
-    if (ws->wvol) rio_wvol_free(ws->wvol);
-    free(ws);
-    dgi->gpptr6 = NULL;
-  }
   if (!st) return;
   if (st->vol) rio_vol_close(st->vol);
   free(st);
@@ -682,15 +770,7 @@ void rio_invalidate_read(struct dd_general_info *dgi)
   if (st->vol) rio_vol_close(st->vol);
   st->vol = NULL;
   st->path[0] = '\0';
-}
-
-/* Full path of the file the last rio_write_sweep_end() on this dgi produced.
- * Empty string if nothing has been written. The write state (gpptr6) outlives
- * the RadxVol it assembled, so this stays valid until the next write. */
-const char *rio_last_written_path(struct dd_general_info *dgi)
-{
-  struct rio_write_state *ws = (struct rio_write_state *) dgi->gpptr6;
-  return (ws && ws->last_path[0]) ? ws->last_path : "";
+  st->dirty = 0;
 }
 
 /* Number of sweeps in the currently-loaded volume (0 if none open). Used by
@@ -721,124 +801,76 @@ int rio_is_managed(struct dd_general_info *dgi)
   return dgi->source_fmt == CFRADIAL_FMT;
 }
 
-/* DORADE scan_mode -> Radx::SweepMode_t (inverse of rio_dorade_scan_mode). */
-static int rio_radx_scan_mode(int dorade_mode)
-{
-  switch (dorade_mode) {
-    case RIO_DM_CAL: return 0;    /* CALIBRATION */
-    case RIO_DM_PPI: return 1;    /* SECTOR */
-    case RIO_DM_COP: return 2;    /* COPLANE */
-    case RIO_DM_RHI: return 3;    /* RHI */
-    case RIO_DM_VER: return 4;    /* VERTICAL_POINTING */
-    case RIO_DM_SUR: return 8;    /* AZIMUTH_SURVEILLANCE */
-    case AIR:        return 8;    /* airborne -> surveillance */
-    default:         return 8;
-  }
-}
-
+/* Write the edited ray back into the source vol (see radar_io.h). */
 int rio_write_ray(struct dd_general_info *dgi)
 {
   DDS_PTR dds = dgi->dds;
-  struct rio_state *rs = rio_get_state(dgi);
-  struct rio_write_state *ws = rio_ensure_write_state(dgi);
-  RioRay r;
-  int pn, ncells = dds->celv->number_cells;
-  int radx_mode;
-  long secs;
+  struct rio_state *st = rio_get_state(dgi);
+  unsigned char wrote[MAX_PARMS];
+  int pn, rayIdx, ok = 1, ncells = dds->celv->number_cells;
 
-  /* Begin a fresh volume at the first ray of a sweep. The previous sweep's
-   * volume is finalized + freed by rio_write_sweep_end (dd_flush), so a NULL
-   * wvol reliably marks the first ray of the next output sweep. */
-  if (!ws->wvol) {
-    RioRadar radar;
-    long ssecs;
-    double snano;
-    ws->wvol = rio_wvol_new();
-    if (!ws->wvol) return 0;
-
-    if (rs) {
-      radar = rs->radar;
-      radx_mode = rs->radx_sweep_mode;
-    } else {
-      memset(&radar, 0, sizeof(radar));
-      radar.lat_deg = dds->radd->radar_latitude;
-      radar.lon_deg = dds->radd->radar_longitude;
-      radar.alt_km = dds->radd->radar_altitude;
-      str_terminate(radar.instrument, dds->radd->radar_name, 8);
-      radx_mode = rio_radx_scan_mode(dds->radd->scan_mode);
-    }
-    ssecs = (long) dgi->time0;
-    snano = (dgi->time0 - (double) ssecs) * 1e9;
-    rio_wvol_set_meta(ws->wvol, &radar, radx_mode, ssecs, snano);
+  if (!st || !st->vol || st->cursor < 1) {
+    fprintf(stderr, "rio_write_ray: no ray has been read on this dgi\n");
+    return 0;
   }
+  /* rio_read_ray has advanced the cursor past the ray being written. */
+  rayIdx = st->sweep_start_ray + st->cursor - 1;
+  memset(wrote, 0, sizeof(wrote));
 
-  radx_mode = rs ? rs->radx_sweep_mode
-                 : rio_radx_scan_mode(dds->radd->scan_mode);
-
-  /* Build the ray geometry from the (possibly edited) DGI. */
-  memset(&r, 0, sizeof(r));
-  r.az_deg = dds->ryib->azimuth;
-  r.el_deg = dds->ryib->elevation;
-  secs = (long) dgi->time;
-  r.time_secs = secs;
-  r.nano_secs = (dgi->time - (double) secs) * 1e9;
-  r.n_gates = ncells;
-  r.start_range_km = dds->celv->dist_cells[0] / 1000.0;
-  r.gate_spacing_km = ncells > 1
-      ? (dds->celv->dist_cells[1] - dds->celv->dist_cells[0]) / 1000.0
-      : 0.0;
-  if (dds->radd->radar_type != GROUND) {
-    r.has_georef = 1;
-    r.georef_lat = dds->asib->latitude;
-    r.georef_lon = dds->asib->longitude;
-    r.georef_alt_km = dds->asib->altitude_msl;
-    r.heading = dds->asib->heading;
-    r.roll = dds->asib->roll;
-    r.pitch = dds->asib->pitch;
-    r.drift = dds->asib->drift_angle;
-    r.rotation = dds->asib->rotation_angle;
-    r.tilt = dds->asib->tilt;
-    r.ew_velocity = dds->asib->ew_velocity;
-    r.ns_velocity = dds->asib->ns_velocity;
-    r.vert_velocity = dds->asib->vert_velocity;
-  }
-
-  rio_wvol_begin_ray(ws->wvol, &r, dds->swib->sweep_num,
-                     dds->swib->fixed_angle, radx_mode);
-
-  for (pn = 0; pn < dgi->num_parms; pn++) {
+  for (pn = 0; pn < dgi->num_parms && pn < MAX_PARMS; pn++) {
     struct parameter_d *parm = dds->parm[pn];
-    double pscale, scale_cf, offset_cf;
-    char name[12], units[12];
+    char key[12], units[12];
+    const char *name;
+    int existing;
     if (!dds->field_present[pn] || !dds->qdat_ptrs[pn]) continue;
-    pscale = parm->parameter_scale;
-    scale_cf  = pscale != 0.0 ? 1.0 / pscale : 1.0;
-    offset_cf = pscale != 0.0 ? -parm->parameter_bias / pscale : 0.0;
-    str_terminate(name, parm->parameter_name, 8);
+    str_terminate(key, parm->parameter_name, 8);
     str_terminate(units, parm->param_units, 8);
-    rio_wvol_ray_field_si16(ws->wvol, name, units, ncells, scale_cf, offset_cf,
-                            (short) parm->bad_data,
-                            (short *) dds->qdat_ptrs[pn]);
+    existing = pn < st->nfields && strcmp(key, st->src_key[pn]) == 0;
+    name = existing ? st->src_name[pn] : key;
+    if (rio_vol_put_ray_field_si16(st->vol, rayIdx, name, units, ncells,
+                                   parm->parameter_scale,
+                                   parm->parameter_bias,
+                                   (short) parm->bad_data,
+                                   (const short *) dds->qdat_ptrs[pn], 1) < 0)
+      ok = 0;
+    if (existing) wrote[pn] = 1;
   }
-  rio_wvol_end_ray(ws->wvol);
-  return 1;
+  /* A source field the editor did not write for this ray was dropped
+   * (ignore-field) or its slot re-used: drop it from the ray too. */
+  for (pn = 0; pn < st->nfields; pn++) {
+    if (!wrote[pn] &&
+        rio_vol_remove_ray_field(st->vol, rayIdx, st->src_name[pn]) < 0)
+      ok = 0;
+  }
+  rio_vol_mark_written(st->vol, rayIdx);
+  st->dirty = 1;
+  return ok;
 }
 
 int rio_write_sweep_end(struct dd_general_info *dgi)
 {
-  struct rio_write_state *ws = (struct rio_write_state *) dgi->gpptr6;
-  struct rio_state *rs = rio_get_state(dgi);
-  int dorade, rc;
+  struct rio_state *st = rio_get_state(dgi);
+  char path[1024];
+  const char *base;
+  size_t dl;
+  int rc;
 
-  if (!ws || !ws->wvol) return -1;
-  dorade = (rs && rs->src_fmt == RIO_FMT_DORADE) ? 1 : 0;
-  ws->last_path[0] = '\0';
-  rc = rio_wvol_write_path(ws->wvol, dgi->directory_name, dorade,
-                           ws->last_path, (int) sizeof(ws->last_path));
-  if (rc != 0)
-    fprintf(stderr, "rio_write_sweep_end: write failed for %s\n",
-            dgi->directory_name);
-  rio_wvol_free(ws->wvol);
-  ws->wvol = NULL;
-  return rc;
+  if (!st || !st->vol || !st->dirty) return -1;
+  /* Same name as the source, in the (possibly redirected) output dir. */
+  base = strrchr(st->path, '/');
+  base = base ? base + 1 : st->path;
+  dl = strlen(dgi->directory_name);
+  if (dl)
+    snprintf(path, sizeof(path), "%s%s%s", dgi->directory_name,
+             dgi->directory_name[dl - 1] == '/' ? "" : "/", base);
+  else
+    snprintf(path, sizeof(path), "%s", st->path);
+
+  rc = rio_vol_write_inplace(st->vol, path, st->swp_index);
+  if (rc < 0)
+    fprintf(stderr, "rio_write_sweep_end: write failed for %s\n", path);
+  /* The written vol is no longer usable (and, if the write failed, no longer
+   * what is on disk): always re-read from disk next time. */
+  rio_invalidate_read(dgi);
+  return rc < 0 ? rc : 0;
 }

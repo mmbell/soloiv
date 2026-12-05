@@ -23,6 +23,7 @@
 #include "dorade_headers.h"
 #include "dd_defines.h"
 #include "dd_general_info.h"
+#include "solo_window_structs.h"
 #include "test_app_runner.h"
 #include "soloiv_core_gtk_protos.h"
 #include "s2_protos.h"
@@ -84,10 +85,20 @@ static void undo_action(GtkWidget *main_window, gpointer user_data)
         g_free(buf);
     }
 
-    /* Point a frame's dgi at the copy (what se_undo_push snapshots). */
+    /* Point the frame at the copy. se_undo_push snapshots the file the
+     * frame's LEAD sweep shows (the one the editor rewrites); set the dgi
+     * too, as a frame that has read the file would have it. */
     dgi = dd_window_dgi(win);
     g_snprintf(dgi->directory_name, sizeof(dgi->directory_name), "%s/", tmpdir);
     g_strlcpy(dgi->sweep_file_name, "sweep.nc", sizeof(dgi->sweep_file_name));
+    {
+        WW_PTR ww = solo_return_wwptr(win);
+        WW_PTR lead = ww->lead_sweep ? ww->lead_sweep : ww;
+        g_snprintf(lead->sweep->directory_name,
+                   sizeof(lead->sweep->directory_name), "%s/", tmpdir);
+        g_strlcpy(lead->sweep->file_name, "sweep.nc",
+                  sizeof(lead->sweep->file_name));
+    }
 
     g_assert_true(slurp(dst, &v0, &v0_len));   /* original bytes */
 
