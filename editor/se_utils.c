@@ -63,10 +63,12 @@ int se_cmd_tokens (char * line, struct ui_cmd_mgmt *ucm)
   char *dq=0, *dq2=0, *end_str;
   int nn, nt, ii, jj = 0;
   struct ui_command * cmd = ucm->cmds;
+  struct ui_command * cmd_last = ucm->cmds + ucm->max_tokens - 1;
+  int tsize = ucm->max_token_size;
 
   strcpy( token, " " );
   bb = token +1;
-  strcpy( str, line );
+  snprintf( str, sizeof(str), "%s", line );
   aa = str;
   end_str = str + strlen( str );
 
@@ -79,14 +81,19 @@ int se_cmd_tokens (char * line, struct ui_cmd_mgmt *ucm)
     nt = dd_tokens( aa, sptrs ); /* tokens so far */
 
     for( ii = 0; ii < nt; ii++ ) { /* remove syntactic sugar */
-      strcpy( bb, sptrs[ii] );
-      strcat( bb, " " );
-      if( strstr( syn_sugar, token )) {
-	continue;
+      /* a word too long for the token buffer cannot be a sugar word */
+      if( strlen( sptrs[ii] ) < sizeof(token) - 3 ) {
+	strcpy( bb, sptrs[ii] );
+	strcat( bb, " " );
+	if( strstr( syn_sugar, token )) {
+	  continue;
+	}
       }
+      if( cmd >= cmd_last )	/* leave room for the UTT_END token */
+	{ break; }
       jj++;
       cmd->uc_ctype = UTT_KW;
-      strcpy( (cmd++)->uc_text, sptrs[ii] );
+      snprintf( (cmd++)->uc_text, tsize, "%s", sptrs[ii] );
       /*
        * tokens will be checked and interpreted later
        */
@@ -99,9 +106,11 @@ int se_cmd_tokens (char * line, struct ui_cmd_mgmt *ucm)
       else
 	{ dq2 = end_str; }	/* suck up the rest of the line */
 
-      jj++;
-      cmd->uc_ctype = UTT_KW;
-      strcpy( (cmd++)->uc_text, dq+1 );
+      if( cmd < cmd_last ) {
+	jj++;
+	cmd->uc_ctype = UTT_KW;
+	snprintf( (cmd++)->uc_text, tsize, "%s", dq+1 );
+      }
       aa = dq2 +1; 
     }
     else
@@ -137,6 +146,8 @@ struct ui_cmd_mgmt *ok_cmd( char * line, struct ui_cmd_mgmt *the_ucm )
 
   /* loop through the list of commands */
 
+  the_ucm->one_time_only = NO;
+  the_ucm->tmplt = NULL;
   for( ; ucm; ucm = ucm->next ) {
     if( strncmp( ucm->keyword, aa, nn ) == 0 ) {
       hits++;
@@ -161,8 +172,17 @@ struct ui_cmd_mgmt *ok_cmd( char * line, struct ui_cmd_mgmt *the_ucm )
     the_ucm->tmplt = NULL;
     the_ucm->cmd_proc = ucm_save->cmd_proc;
     the_ucm->xtra_tokens = ucm_save->xtra_tokens;
+    the_ucm->one_time_only = ucm_save->one_time_only;
+    /*
+     * The handlers dispatch on the text of the first token, so it has to
+     * be the full keyword even if the user typed an abbreviation.
+     */
+    snprintf (the_ucm->cmds->uc_text, the_ucm->max_token_size, "%s"
+	      , ucm_save->keyword);
 
-    /* look for the cmd template */
+    /* look for the cmd template: it starts with the keyword as a whole
+     * word (not merely as a prefix of a longer keyword)
+     */
 
     nk = strlen (ucm_save->keyword);
     slm = seds->all_templates;
@@ -171,10 +191,15 @@ struct ui_cmd_mgmt *ok_cmd( char * line, struct ui_cmd_mgmt *the_ucm )
       aa = solo_list_entry (slm, ii);
       if (!strlen (aa))
 	{ continue; }
-      if (strncmp (aa, ucm_save->keyword, nk) == 0) {
+      if (strncmp (aa, ucm_save->keyword, nk) == 0 &&
+	  (aa[nk] == '\0' || aa[nk] == ' ')) {
 	the_ucm->tmplt = aa;
 	break;
       }
+    }
+    if (!the_ucm->tmplt) {
+      /* keywords without a template take no arguments */
+      the_ucm->tmplt = ucm_save->keyword;
     }
   }
 
@@ -594,7 +619,6 @@ struct solo_edit_stuff *return_sed_stuff(void)
 
 	ucm->keyword = "BB-unfolding";
 	ucm->cmd_proc = se_BB_ac_unfold;
-	ucm->one_time_only = YES;
 	ucm_prev->next = ucm;
 	ucm_prev = ucm;
 
@@ -1120,6 +1144,7 @@ struct solo_edit_stuff *return_sed_stuff(void)
 	ucm = malloc_cmd_mgmt();
 
 	ucm->keyword = "radar-names";
+	ucm->xtra_tokens = 1;
 	ucm->cmd_proc = se_dir;
 	ucm->one_time_only = YES;
 	ucm_prev->next = ucm;
@@ -1237,6 +1262,7 @@ struct solo_edit_stuff *return_sed_stuff(void)
 	ucm = malloc_cmd_mgmt();
 
 	ucm->keyword = "show-site-values";
+	ucm->xtra_tokens = 1;
 	ucm->cmd_proc = se_histog_setup;
 	ucm->one_time_only = YES;
 	ucm_prev->next = ucm;
@@ -2063,13 +2089,22 @@ void se_all_other_commands(struct solo_list_mgmt *which)
     a = "irregular-histogram-bin from <real> to <real>";
     solo_add_list_entry(which, a, strlen(a));
 
+    a = "map-boundary <file-name>";
+    solo_add_list_entry(which, a, strlen(a));
+
     a = "min-bad-count is <integer> gates";
     solo_add_list_entry(which, a, strlen(a));
 
     a = "min-notch-shear is <real>";
     solo_add_list_entry(which, a, strlen(a));
 
+    a = "no-new-version";
+    solo_add_list_entry(which, a, strlen(a));
+
     a = "notch-max is <real>";
+    solo_add_list_entry(which, a, strlen(a));
+
+    a = "omit-source-file-info";
     solo_add_list_entry(which, a, strlen(a));
 
     a = "new-histogram-file";
@@ -2090,7 +2125,25 @@ void se_all_other_commands(struct solo_list_mgmt *which)
     a = "regular-histogram-parameters low <real> high <real> increment <real>";
     solo_add_list_entry(which, a, strlen(a));
 
+    a = "radar-names <radar-name>";
+    solo_add_list_entry(which, a, strlen(a));
+
+    a = "save-commands <file-name>";
+    solo_add_list_entry(which, a, strlen(a));
+
+    a = "select-site-list <list-name>";
+    solo_add_list_entry(which, a, strlen(a));
+
+    a = "show-site-values <field>";
+    solo_add_list_entry(which, a, strlen(a));
+
+    a = "site-list <file-name>";
+    solo_add_list_entry(which, a, strlen(a));
+
     a = "surface-gate-shift is <integer> gates";
+    solo_add_list_entry(which, a, strlen(a));
+
+    a = "version <version>";
     solo_add_list_entry(which, a, strlen(a));
 
     a = "vert-wind is <real>";

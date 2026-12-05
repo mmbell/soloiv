@@ -268,6 +268,20 @@ static void fill_two_spikes(void)
     s[40] = s[41] = edcmd_scale(dgi, "VEL", 8.0);
 }
 
+/* spikes at gates 34 and 43 (see the "3 after 5" row) */
+static void fill_far_spikes(void)
+{
+    short *s = fld("VEL", NULL);
+    int g;
+    for (g = 0; g < ngates; g++) s[g] = edcmd_scale(dgi, "VEL", 0.0);
+    s[34] = s[43] = edcmd_scale(dgi, "VEL", 8.0);
+}
+static int gate43_removed(void)
+{
+    short bad, *s = fld("VEL", &bad);
+    return s[43] == bad;
+}
+
 #define GLITCH "flag-glitches in VEL\nassert-bad-flags in VEL"
 #define FRECKLE "flag-freckles in VEL\nassert-bad-flags in VEL"
 
@@ -294,10 +308,19 @@ static Row rows[] = {
    GLITCH, fill_spike, spike_kept },
   { "deglitch-min-gates", "deglitch-threshold is 5", "deglitch-min-gates is 4", "deglitch-m is 4",
    GLITCH, fill_spike_holes, spike_removed },
- /* last: flag-glitches keeps a static queue that only ever grows, so a
-  * smaller radius after a larger one is not a clean experiment */
  { "deglitch-radius", "deglitch-threshold is 7", "deglitch-radius is 5",
    "deglitch-ra is 5", GLITCH, fill_two_spikes, spike_removed },
+ /* flag-glitches keeps a static ring buffer that only ever grows.  The row
+  * above leaves it sized for radius 5 (11 values); this row's baseline runs
+  * radius 3 (the default) afterwards, so its window must still be 7 wide.
+  * Spikes at gates 34 and 43, threshold 1: gate 43's 7-wide window (40-46)
+  * does not reach gate 34, so the baseline does not flag it.  Indexing the
+  * ring modulo its capacity (11) instead of the window leaves gate 34 in the
+  * running sum, and the baseline wrongly flags gate 43; radius 5 (an 11-wide
+  * window) genuinely does. */
+ { "deglitch-radius (3 after 5)", "deglitch-threshold is 1",
+   "deglitch-radius is 5", "deglitch-ra is 5",
+   GLITCH, fill_far_spikes, gate43_removed },
 };
 
 /* ---- driver -------------------------------------------------------------- */
@@ -374,6 +397,59 @@ static void oracle_self_check(void)
     if (!spike_removed()) FAIL("oracle: min-gates 4 did not flag the spike");
 }
 
+/* shift-field into a field with a different scale: each shifted gate is
+ * rescaled from its own source gate, dst[i] = rescale(src[i - n]).  (The
+ * rescaling branch used to take *ss + i - n, the first gate's value plus an
+ * offset.)  SHF is established with DBZ's scale, then its scale is doubled
+ * and bias moved; gates-shifted is 3. */
+/* a steep ramp, so gate i is distinguishable from "gate 0 plus i" */
+static void fill_steep(void)
+{
+    int g;
+    short *s = fld("DBZ", NULL);
+    for (g = 0; g < ngates; g++) s[g] = (short)(1000 + 7 * g);
+}
+
+static void shift_rescale_check(void)
+{
+    struct solo_edit_stuff *seds;
+    int fnd, fns, g, nbad = 0;
+    float ss, sb, ds, db;
+    short *src, *dst, bad, want;
+
+    seds = edcmd_reset_seds(WIN);
+    fill_shift();
+    g_assert_true(edcmd_run(EDCMD_FER, "establish-and-reset DBZ to SHF"));
+    fnd = dd_find_field(dgi, "SHF");
+    fns = dd_find_field(dgi, "DBZ");
+    g_assert_cmpint(fnd, >=, 0);
+    ss = dgi->dds->parm[fns]->parameter_scale;
+    sb = dgi->dds->parm[fns]->parameter_bias;
+    ds = dgi->dds->parm[fnd]->parameter_scale = ss * 2.0f;
+    db = dgi->dds->parm[fnd]->parameter_bias = sb + 5.0f;
+
+    seds = edcmd_reset_seds(WIN);
+    seds->gates_of_shift = 3;
+    fill_steep();
+    g_assert_true(edcmd_run(EDCMD_FER, "shift-field DBZ put-in SHF"));
+    src = fld("DBZ", NULL);
+    dst = fld("SHF", &bad);
+    for (g = 3; g < ngates; g++) {
+        float x = ((float)src[g - 3] - sb) * (1.0f / ss);
+        want = (short)(x * ds + db + .5f);
+        if (dst[g] != want && nbad++ < 5)
+            FAIL("shift-field with a different scale: gate %d is %d, "
+                 "expected %d", g, dst[g], want);
+    }
+    if (nbad) FAIL("shift-field with a different scale: %d bad gates", nbad);
+    for (g = 0; g < 3; g++)
+        if (dst[g] != bad) FAIL("shift-field: gate %d not bad-filled", g);
+    /* the shift row reuses SHF with the source's scale */
+    dgi->dds->parm[fnd]->parameter_scale = ss;
+    dgi->dds->parm[fnd]->parameter_bias = sb;
+    seds = edcmd_reset_seds(WIN);
+}
+
 static void settings_action(GtkWidget *main_window, gpointer user_data)
 {
     char path[512];
@@ -413,6 +489,7 @@ static void settings_action(GtkWidget *main_window, gpointer user_data)
                            ->parameter_bias), <, 1e-6);
 
     oracle_self_check();
+    shift_rescale_check();
 
     for (i = 0; i < (int)G_N_ELEMENTS(rows); i++) {
         const Row *row = &rows[i];
