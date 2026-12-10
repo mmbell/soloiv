@@ -16,6 +16,9 @@ static char vcid[] = "$Id$";
 # include <soloedit_protos.h>
 # include <soloiv_core_protos.h>
 # include <glib.h>
+# ifdef SOLOIV_IO_BACKEND_RADX
+# include <radar_io.h>
+# endif
 
 extern GString *gs_complaints;
 /*
@@ -101,12 +104,46 @@ void se_cull_setup_input(struct solo_str_mgmt **top_ssm)
 }
 /* c------------------------------------------------------------------------ */
 
+/* Write out (flush) the sweep an edit pass just finished, and pass on what
+ * the writer has to tell the user: that the write failed (the file is left
+ * as it was), or e.g. that a field had to be re-packed because an edited
+ * value did not fit the file's packing. Shown with sii_message:
+ * gs_complaints alone is not shown when the edit succeeds.
+ * Returns 0, or -1 if the write failed.
+ */
+int se_flush_sweep(int radar_num)
+{
+   int rc = dd_flush(radar_num);
+# ifdef SOLOIV_IO_BACKEND_RADX
+   if (rc < 0) {
+      const char *err = rio_last_write_error();
+      gchar *msg = g_strdup_printf
+	("The edit was NOT saved; the file is unchanged.\n%s\n"
+	 , (err && *err) ? err : "write failed");
+      g_string_append (gs_complaints, msg);
+      sii_message (msg);
+      g_free (msg);
+   }
+   else {
+      const char *note = rio_last_write_notice();
+      if (note && *note) {
+	 g_string_append_printf (gs_complaints, "%s\n", note);
+	 sii_message (note);
+      }
+   }
+# endif
+   return rc;
+}
+
+/* c------------------------------------------------------------------------ */
+
 void dd_edd(int time_series, int automatic, int down, double d_ctr)
 {
    /* c...mark */
    int ii, jj, mm, nn, nc,  mark, nx, g1, g2, num_segments=0, bflag;
    int boundary_exists, not_aligned, shift_bnd, old_usi_swp_count=-1;
    int new_bnd, size, airborne, stopped = NO;
+   int nflushed = 0, write_failed = NO;
    struct bnd_point_mgmt *bpm;
    static int count=0;
    static char *cptrs[32], *deep6=0;
@@ -139,7 +176,7 @@ void dd_edd(int time_series, int automatic, int down, double d_ctr)
    celv = dgi->dds->celvc;
    dgi->compression_scheme = HRD_COMPRESSION;
    dgi->disk_output = YES;
-   slash_path(dgi->directory_name, usi->directory);
+   slash_path_n(dgi->directory_name, sizeof(dgi->directory_name), usi->directory);
    seds->process_ray_count = seds->volume_count = seds->sweep_count = 0;
    seds->setup_input_ndx = 0;
    seds->modified = seds->finish_up = NO;
@@ -355,7 +392,13 @@ void dd_edd(int time_series, int automatic, int down, double d_ctr)
 	 }
 	    
 	 if(ddswp_last_ray(usi)) { /* end of current sweep */
-	    dd_flush(usi->radar_num);	 
+	    if(se_flush_sweep(usi->radar_num) < 0) {
+	       /* the sweep could not be written: stop here */
+	       write_failed = YES;
+	       seds->punt = YES;
+	       break;
+	    }
+	    nflushed++;
 	 }
 	 if(usi->ray_num <= 1) {
 	    sp_sweep_file_check(usi->directory, usi->filename);
@@ -374,6 +417,11 @@ void dd_edd(int time_series, int automatic, int down, double d_ctr)
 
    dis->editing = NO;
 
+   if(write_failed && !nflushed) {
+      /* nothing reached the disk: this pass modified nothing (so the Do It
+       * leaves no undo entry and triggers no re-read) */
+      seds->modified = NO;
+   }
    if(seds->punt)
      return;
    seds->finish_up = YES;
@@ -680,7 +728,7 @@ int se_text_to_ssms (char *txt, struct solo_str_mgmt **top_ssm)
   if (nn+1 > buf_size) {
     if (buf)
       { free (buf); }
-    buf_size = (int)(1.5 * nn);
+    buf_size = nn + 1 + nn/2;
     buf = (char *)malloc (buf_size);
     memset (buf, 0, buf_size);
   }
@@ -691,13 +739,13 @@ int se_text_to_ssms (char *txt, struct solo_str_mgmt **top_ssm)
      if ((aa = strchr (lines[ii], '!'))) /* comment */
 	{ *aa = '\0'; }
 
-     strcpy (str, lines[ii]);
+     snprintf (str, sizeof(str), "%s", lines[ii]);
      nt = dd_tokens (str, sptrs);
      if (nt < 1)		/* no tokens in line */
        { continue; }
 
     ssm = se_pop_spair_string();
-    strcpy (ssm->at, lines[ii]);
+    snprintf (ssm->at, SE_MAX_STRING, "%s", lines[ii]);
     se_append_string(top_ssm, ssm);
      nc++;
   }
@@ -709,12 +757,15 @@ int se_text_to_ssms (char *txt, struct solo_str_mgmt **top_ssm)
 int sii_cmd_tmplt_tokens (struct ui_cmd_mgmt *the_ucm)
 {
    int jj, kk, mm=0, nn=0, nt = 0, nx, ok = YES, noks=0;
-   int prev_uc_ctype;
+   int prev_uc_ctype = 0;
    char *aa, *bb, *ee, str[256], *sptrs[32], mess[384];
    struct ui_command *cmds = the_ucm->cmds;
    float ff;
 
-   aa = the_ucm->tmplt;
+   /* a keyword with no template takes no arguments */
+   aa = the_ucm->tmplt ? the_ucm->tmplt : the_ucm->keyword;
+   if (!aa)
+     { aa = ""; }
    bb = str;
    ee = mess;
    *ee = '\0';
@@ -809,7 +860,7 @@ int sii_cmd_tmplt_tokens (struct ui_cmd_mgmt *the_ucm)
 	      ee += strlen(ee);
 	   }
 	}
-      else if( strstr( sptrs[kk], "<where>" )) {
+      else if( kk < nt && strstr( sptrs[kk], "<where>" )) {
 	 /* see if it's one of the wheres (above, below, between)*/
 	 if (strncmp (cmds->uc_text, "above", 2) == 0 ||
 	     strncmp (cmds->uc_text, "below", 3) == 0 ||
@@ -838,7 +889,7 @@ int sii_cmd_tmplt_tokens (struct ui_cmd_mgmt *the_ucm)
 	 the_ucm->error = (char *)malloc(se_ucm_errlen());
 	 memset (the_ucm->error, 0, se_ucm_errlen());
       }
-      strcpy (the_ucm->error, mess);
+      snprintf (the_ucm->error, se_ucm_errlen(), "%s", mess);
    }
    return noks == 0;
 }
@@ -870,7 +921,7 @@ int se_perform_cmds (struct ui_cmd_mgmt *the_ucm, int num_cmds)
 int se_process_data(int arg, struct ui_command *cmds, int time_series, int automatic, int down, double d_ctr, int frame_num)
 {
     int ii, jj, nn, mark, ncmds, item_num, nc;
-    int oto_count, fer_count;
+    int oto_count, fer_count, fer_ok;
     short yy, mon, dd, hh, mm, ss, ms;
     double d;
     DD_TIME dts;
@@ -885,27 +936,33 @@ int se_process_data(int arg, struct ui_command *cmds, int time_series, int autom
     dont_print_dd_open_info();
     seds = return_sed_stuff();
     seds->punt = NO;
+    seds->finish_up = NO;	/* left over from the previous run */
 
     se_push_all_ssms(&seds->fer_cmds); 
     fer_count = 0;
-    if ((nc = se_text_to_ssms (seds->fer_lines, &seds->fer_cmds))) {
+    fer_ok = YES;
+    if ((nc = se_text_to_ssms (seds->fer_lines ? seds->fer_lines : ""
+			       , &seds->fer_cmds))) {
        if (!se_interpret_commands (seds->fer_cmds, seds->first_fer_cmd
-				   , &fer_count))
-	 { fer_count = 0; }
+				   , &fer_count)) {
+	  fer_count = 0;
+	  fer_ok = NO;		/* the errors have been reported */
+       }
     }
     seds->num_fer_cmds = fer_count;
 
-    if(!fer_count) {
-# ifdef obsolete
-	sii_message(" No for-each-ray commands ");
-# endif
+    if(!fer_ok) {
 	seds->punt = YES;
 	return(TRUE);
     }
 
+    /* the one-time commands are interpreted even if there are no
+     * for-each-ray commands so their settings still take effect
+     */
     se_push_all_ssms(&seds->once_cmds); 
     oto_count = 0;
-    if ((nc = se_text_to_ssms (seds->oto_lines, &seds->once_cmds))) {
+    if ((nc = se_text_to_ssms (seds->oto_lines ? seds->oto_lines : ""
+			       , &seds->once_cmds))) {
        if (!se_interpret_commands (seds->once_cmds, seds->first_oto_cmd
 				, &oto_count)) {
 	  seds->punt = YES;
@@ -913,6 +970,62 @@ int se_process_data(int arg, struct ui_command *cmds, int time_series, int autom
        }
     }
     seds->num_once_cmds = oto_count;
+
+    /* the one-time list is performed once, outside the ray loop, so a
+     * per-ray command in it would silently do nothing
+     */
+    for (ucm = seds->first_oto_cmd, ii = 0; ii < oto_count
+	 ; ii++, ucm = ucm->next) {
+       if (!ucm->one_time_only) {
+	  g_string_append_printf
+	    (gs_complaints, "%s is a for-each-ray command; "
+	     "put it in the for-each-ray box\n", ucm->keyword);
+	  seds->punt = YES;
+       }
+    }
+    if (seds->punt) {
+       sii_message (gs_complaints->str);
+       return(TRUE);
+    }
+
+    /* settings soloii parses but never uses: say so once, up front (the
+     * complaints from the edit loop itself are not shown on success)
+     */
+    {
+       static const char *no_effect[] =
+	 { "min-bad-count", "min-notch-shear", "notch-max", NULL };
+       struct ui_cmd_mgmt *lists[2];
+       int counts[2], ll, kk;
+       GString *notes = g_string_new ("");
+
+       lists[0] = seds->first_oto_cmd;  counts[0] = oto_count;
+       lists[1] = seds->first_fer_cmd;  counts[1] = fer_count;
+       for (ll = 0; ll < 2; ll++) {
+	  for (ucm = lists[ll], ii = 0; ii < counts[ll]
+	       ; ii++, ucm = ucm->next) {
+	     for (kk = 0; no_effect[kk]; kk++) {
+		if (ucm->keyword && !strcmp (ucm->keyword, no_effect[kk])
+		    && !strstr (notes->str, no_effect[kk])) {
+		   g_string_append_printf
+		     (notes, "%s has no effect in soloiv\n", no_effect[kk]);
+		}
+	     }
+	  }
+       }
+       if (notes->len)
+	 { sii_message (notes->str); }
+       g_string_free (notes, TRUE);
+    }
+
+    if(!fer_count) {
+	se_perform_cmds (seds->first_oto_cmd, seds->num_once_cmds);
+	g_string_append (gs_complaints
+			 , "No for-each-ray commands: settings applied, "
+			 "no data edited\n");
+	sii_message (gs_complaints->str);
+	seds->punt = YES;
+	return(TRUE);
+    }
 
     /*
      * generate the setup-input cmds and loop through them

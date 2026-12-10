@@ -111,6 +111,7 @@ void sxm_apply_changez(int frme)
     dd_output_flag(YES);
 
     se_set_sfic_from_frame(frme);
+    se_set_edit_target(frme);   /* the sweep of a volume the frame shows */
     seds->sfic->clicked_frame = 0;
     g_string_truncate (gs_complaints, 0);
 
@@ -149,7 +150,7 @@ void sxm_apply_changez(int frme)
     celv = dgi->dds->celvc;
     dgi->compression_scheme = HRD_COMPRESSION;
     dgi->disk_output = YES;
-    slash_path(dgi->directory_name, usi->directory);
+    slash_path_n(dgi->directory_name, sizeof(dgi->directory_name), usi->directory);
     /*
      * find the sweep numbers that bracket the changes
      */
@@ -270,7 +271,7 @@ void sxm_apply_changez(int frme)
 	      dd_dump_ray(dgi);	/* to a new output file */
 	    
 	if(time_series && ddswp_last_ray(usi)) { /* end of current sweep */
-	    dd_flush(usi->radar_num);	 
+	    se_flush_sweep(usi->radar_num);
 	}
 	if(usi->ray_num <= 1) {
 	    sp_sweep_file_check(usi->directory, usi->filename);
@@ -287,14 +288,12 @@ void sxm_apply_changez(int frme)
 	   dgi->new_sweep = dgi->new_vol = NO;
 	}
     }
-    dd_flush(usi->radar_num);
+    se_flush_sweep(usi->radar_num);
     seds->time_modified = time_now();
 #ifdef SOLOIV_IO_BACKEND_RADX
-    /* As after an edit Do It: follow the edit to the file it was written
-     * to, and drop the rio read cache, which is keyed on the path. The
-     * sweep is usually rewritten in place, so without this the refresh
-     * re-reads the unedited data and the changes appear to revert. */
-    se_point_frame_at_written(frme);
+    /* As after an edit Do It: the sweep is rewritten in place, and the rio
+     * read cache is keyed on the path, so drop it or the refresh re-reads
+     * the unedited data and the changes appear to revert. */
     se_invalidate_read_caches(frme);
 #endif
     wwptr->lead_sweep->sweep_file_modified = YES;
@@ -2412,7 +2411,7 @@ void sxm_update_examine_data(int frme, int wgt_btn)
 	g_string_append_printf (gs_complaints, "Unable to open sweep %s\n", str);
 	return;
     }
-    slash_path(dgi->directory_name, tssi->directory);
+    slash_path_n(dgi->directory_name, sizeof(dgi->directory_name), tssi->directory);
     dgi->in_swp_fid = wwptrx->file_id;
     dgi_buf_rewind(dgi);
     dd_absorb_header_info(dgi);
@@ -2670,7 +2669,7 @@ void sxm_update_examine_data(int frme, int wgt_btn)
 		g_string_append_printf (gs_complaints, "Unable to open sweep %s\n", str);
 		return;
 	    }
-	    slash_path(dgi->directory_name, tssi->directory);
+	    slash_path_n(dgi->directory_name, sizeof(dgi->directory_name), tssi->directory);
 	    dgi->in_swp_fid = wwptrx->file_id;
 	    dgi_buf_rewind(dgi);
 	    dd_absorb_header_info(dgi);

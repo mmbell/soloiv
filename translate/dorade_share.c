@@ -1468,6 +1468,23 @@ struct running_avg_que *se_return_ravgs(int nvals)
 }
 /* c------------------------------------------------------------------------ */
 
+/* slash_path into a buffer of `cap` bytes: the result is truncated (always
+ * NUL-terminated) rather than overrun. */
+char *slash_path_n(char *dst, size_t cap, const char *srs)
+{
+    size_t n;
+
+    if(!dst || !cap)
+	  return(dst);
+    if(srs && (n = strlen(srs))) {
+	snprintf(dst, cap, "%s%s", srs, srs[n-1] == '/' ? "" : "/");
+    }
+    else
+	  *dst = '\0';
+    return(dst);
+}
+/* c------------------------------------------------------------------------ */
+
 char *slash_path(char *dst, const char *srs)
 {
     int n;

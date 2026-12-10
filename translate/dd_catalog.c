@@ -91,7 +91,7 @@ struct catalog_info {
     char *vol_stop_time;
     char *vol_txt_ptr;
     char *swp_txt_ptr;
-    char volumes_file_name[256];
+    char volumes_file_name[2*DGI_PATH_LEN];
 };
 
 struct comment_mgmt {
@@ -255,7 +255,8 @@ void dd_catalog(struct dd_general_info *dgi, time_t ignored_time, int flush)
 	memset(cii->swp_txt_ptr, 0, BLOCK_SIZE);
 	cii->vol_num = -1;
 	cii->radar_num = dgi->radar_num;
-	strcpy(cii->volumes_file_name, dgi->directory_name);
+	snprintf(cii->volumes_file_name, sizeof(cii->volumes_file_name) - 64
+		 , "%s", dgi->directory_name);
 	dd_file_name("cat", current_time, dd_radar_name(dds), 0
 		     , cii->volumes_file_name
 		     +strlen(cii->volumes_file_name));

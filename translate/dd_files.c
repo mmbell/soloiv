@@ -55,8 +55,8 @@ static char vcid[] = "$Id$";
 # include "solo_utils.h"
 
 /* Capacity assumed for the caller-supplied buffers filled by
- * ddfn_file_name() and ddfn_file_info_line().  The callers (perusal, editor
- * and translate) pass buffers of 88 bytes or more.
+ * ddfn_file_info_line() (88 bytes or more) and ddfn_file_name()
+ * (DDFN_NAME_SIZE or more).  The callers are perusal, editor and translate.
  */
 # define DDFN_BUF_SIZE 88
 # include <s2_protos.h>
@@ -265,7 +265,7 @@ void ddfn_file_name(struct dd_file_name_v3 *ddfn, char *name)
     int v;
 
     if(ddfn->raw_name[0]) {     /* non-DORADE name (e.g. CfRadial) */
-	strcpy(name, ddfn->raw_name);
+	snprintf(name, DDFN_NAME_SIZE, "%s", ddfn->raw_name);
 	return;
     }
 
@@ -275,8 +275,9 @@ void ddfn_file_name(struct dd_file_name_v3 *ddfn, char *name)
     /* be sure and tack on the comments
      */
     if(*ddfn->comment){
-	strcat(name, ".");
-	strcat(name, ddfn->comment);
+	size_t n = strlen(name);
+	if(n < DDFN_NAME_SIZE)
+	    snprintf(name + n, DDFN_NAME_SIZE - n, ".%s", ddfn->comment);
     }
     return;
 }
@@ -447,10 +448,56 @@ struct dd_file_name_v3 *ddfn_search(int dir_num, int radar_num, double d_target_
     /* now try to match the version requested
      */ 
     rni->prev_ddfn = this;
+    return(ddfn_version_pick(this, version));
+}
+/* c------------------------------------------------------------------------ */
+
+int ddfn_resolve_version(int version)
+{
+    /* Map a requested version onto the value the version tree is searched
+     * with. LATEST_VERSION (-1) and 99999 both mean "the latest"; frames hold
+     * the former, the sweep-file-input widget the latter, and they must pick
+     * the same file. EARLIEST_VERSION means the earliest. Anything else is
+     * an explicit version number.
+     */
+    if(version == LATEST_VERSION || version >= 99999)
+	  return(99999);
+    if(version == EARLIEST_VERSION)
+	  return(-1);
+    return(version);
+}
+/* c------------------------------------------------------------------------ */
+
+static int ddfn_version_cmp(const struct dd_file_name_v3 *a, const struct dd_file_name_v3 *b)
+{
+    /* Order of the per-time version tree: by version, then -- for files
+     * that share a time AND a version (a CfRadial file next to one an older
+     * build wrote beside it, say) -- by name, so the tree, and so the pick,
+     * never depends on the order the directory was read in.
+     */
+    int cc;
+    if(a->version != b->version)
+	  return(a->version < b->version ? -1 : 1);
+    if((cc = strcmp(a->raw_name, b->raw_name)))
+	  return(cc);
+    return(strcmp(a->comment, b->comment));
+}
+/* c------------------------------------------------------------------------ */
+
+struct dd_file_name_v3 *ddfn_version_pick(struct dd_file_name_v3 *this, int version)
+{
+    /* Pick `version` (already through ddfn_resolve_version) out of the
+     * version tree rooted at `this`. Of several entries carrying that
+     * version the last in tree order wins; with no exact match the walk
+     * ends where the version would be, so 99999 gives the latest and -1
+     * the earliest.
+     */
+    struct dd_file_name_v3 *last=NULL, *hit=NULL;
+
     for(; this;) {
 	last = this;
-	if(this->version == version) {
-	    return(this);
+	if((int)this->version == version) {
+	    hit = this;
 	}
 	if(version < (int)this->version) {
 	    this = this->ver_left;
@@ -459,7 +506,7 @@ struct dd_file_name_v3 *ddfn_search(int dir_num, int radar_num, double d_target_
 	    this = this->ver_right;
 	}
     }
-    return(last);
+    return(hit ? hit : last);
 }
 /* c------------------------------------------------------------------------ */
 
@@ -493,7 +540,7 @@ void ddfn_sort_insert(struct dd_radar_name_info_v3 *rni, struct dd_file_name_v3 
     else {			/* EQ implies more than one version */
 	for(this=last; this;) {
 	    last = this;
-	    if(ddfn->version < this->version) {
+	    if(ddfn_version_cmp(ddfn, this) < 0) {
 		mode = LT;
 		this = this->ver_left;
 	    }
@@ -766,13 +813,7 @@ d_mddir_file_info_v3(int dir_num,
     char *a;
     double dtime;
 
-    if(version == LATEST_VERSION)
-	  v = 99999;
-    else if(version == EARLIEST_VERSION)
-	  v = -1;
-    else {
-	v = version / 1000;
-    }
+    v = ddfn_resolve_version(version);
     ddfn = ddfn_search(dir_num, radar_num, target_time, req_type, v);
 
     if(ddfn) {

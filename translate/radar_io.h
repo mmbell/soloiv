@@ -69,9 +69,6 @@ void rio_close(struct dd_general_info *dgi);
 /* Drop the cached input volume (keep the dgi state) so the next read re-opens
  * from disk. Call after an in-place edit overwrites the sweep. */
 void rio_invalidate_read(struct dd_general_info *dgi);
-/* Full path of the file the last rio_write_sweep_end() on this dgi produced,
- * or "" if it has not written one. See rio_wvol_write_path. */
-const char *rio_last_written_path(struct dd_general_info *dgi);
 
 /* Multi-sweep CfRadial: sweep count of the loaded volume, and the sweep index
  * the last read returned. Used by sweep navigation to step within a volume. */
@@ -82,15 +79,31 @@ int rio_current_sweep(struct dd_general_info *dgi);
  *  Write path (dispatched from dd_dump_ray / dd_flush)                *
  * ------------------------------------------------------------------ */
 
-/* Append the current edited ray (ryib/asib/qdat_ptrs) to an in-memory
- * RadxVol being assembled for this dgi. Begins a fresh volume on new_sweep.
- * Returns 1 on success. */
+/* Write the current edited ray (qdat_ptrs) back into the cached source
+ * RadxVol that rio_read_header/rio_read_ray read it from (read-modify-write).
+ * Only field data changes; ray geometry and every piece of metadata stay as
+ * read. A field slot whose 8-char name still matches its source field is
+ * written under the full Radx name; any other present slot is a new field.
+ * Source fields not written for this ray (ignore-field) are removed from it.
+ * Returns 1 on success, 0 on failure. */
 int rio_write_ray(struct dd_general_info *dgi);
 
-/* Finalize the assembled volume and write it to dgi->directory_name. Output
- * format mirrors the source (CfRadial-2 for CfRadial, DORADE for DORADE).
- * Returns 0 on success. */
+/* Write the edited volume over dgi->directory_name + the source file's base
+ * name, in the source's own format (CfRadial-1 / CfRadial-2 / DORADE; whole
+ * multi-sweep volumes included). Rays of the edited sweep that were never
+ * written are dropped. Always drops the read cache afterwards, so the next
+ * read re-opens the file. Returns 0 when written, 1 when there was nothing
+ * to write, -1 when the write failed (see rio_last_write_error). */
 int rio_write_sweep_end(struct dd_general_info *dgi);
+
+/* Why the last rio_write_sweep_end failed: "<path>: <reason>" ("" if it
+ * did not). Valid until the next rio_write_sweep_end. */
+const char *rio_last_write_error(void);
+
+/* A notice for the user from the last rio_write_sweep_end ("" if none):
+ * e.g. a field re-packed as float because an edited value did not fit its
+ * integer packing in the file. Valid until the next rio_write_sweep_end. */
+const char *rio_last_write_notice(void);
 
 /* True if this dgi's sweep is being read through the Radx backend (and so
  * should also be written through it). */
@@ -121,6 +134,8 @@ typedef struct {
   double nyquist_mps;
   double unambig_range_km;
   long   start_time_secs;
+  double beam_width_h_deg;     /* radar beam widths (Radx -9999 if absent) */
+  double beam_width_v_deg;
 } RioRadar;
 
 typedef struct {
@@ -136,7 +151,18 @@ typedef struct {
   double georef_lat, georef_lon, georef_alt_km;
   double heading, roll, pitch, drift, rotation, tilt;   /* airborne, deg */
   double ew_velocity, ns_velocity, vert_velocity;       /* m/s */
+  /* Further georef columns; Radx's missing value (-9999) when absent. */
+  double altitude_agl_km;
+  double ew_wind, ns_wind, vert_wind;                   /* m/s */
+  double heading_rate, pitch_rate;                      /* deg/s */
 } RioRay;
+
+/* Correction factors, in DORADE CFAC order. */
+typedef struct {
+  double azimuth, elevation, range, longitude, latitude, pressure_alt;
+  double altitude, ew_vel, ns_vel, vert_vel, heading, roll, pitch, drift;
+  double rotation, tilt;
+} RioCfac;
 
 typedef struct {
   char   name[16];
@@ -145,6 +171,7 @@ typedef struct {
   double scale;                /* native packing: phys = raw*scale + offset */
   double offset;
   float  missing_fl32;
+  long   missing_int;          /* native missing value of an integer type */
 } RioField;
 
 RioVolH rio_vol_open(const char *path);
@@ -156,30 +183,33 @@ int     rio_vol_radar(RioVolH vh, RioRadar *out);
 int     rio_vol_ray(RioVolH vh, int rayIdx, RioRay *out);
 int     rio_vol_nfields(RioVolH vh);
 int     rio_vol_field(RioVolH vh, int f, RioField *out);
+/* Full Radx name of field f (RioField.name may be truncated). */
+const char *rio_vol_field_name(RioVolH vh, int f);
 int     rio_vol_ray_field_fl32(RioVolH vh, int rayIdx, int f,
                                const float **data_out, int *ngates_out,
                                float *missing_out);
+/* The ray's correction factors, else the volume's. 1 found, 0 none, -1 err. */
+int     rio_vol_cfac(RioVolH vh, int rayIdx, RioCfac *out);
 
-/* ---- Write-side shim handles (implemented in radx_shim.cc) ---- */
-typedef void *RioWVolH;
+/* ---- Read-modify-write (implemented in radx_shim.cc) ---- */
 
-RioWVolH rio_wvol_new(void);
-void rio_wvol_set_meta(RioWVolH wv, const RioRadar *radar, int radx_scan_mode,
-                       long start_secs, double start_nano);
-void rio_wvol_begin_ray(RioWVolH wv, const RioRay *ray, int sweep_num,
-                        double fixed_angle, int radx_scan_mode);
-void rio_wvol_ray_field_si16(RioWVolH wv, const char *name, const char *units,
-                             int ngates, double scale, double offset,
-                             short missing, const short *data);
-void rio_wvol_end_ray(RioWVolH wv);
-int  rio_wvol_write(RioWVolH wv, const char *dir, int dorade);  /* 0 ok */
-/* As rio_wvol_write, but copies the path Radx actually wrote into path_out.
- * Radx derives the name from the volume's own times, so an edited sweep of a
- * multi-sweep volume lands in a NEW per-sweep file rather than overwriting the
- * volume -- the caller cannot predict the name. */
-int  rio_wvol_write_path(RioWVolH wv, const char *dir, int dorade,
-                         char *path_out, int path_cap);
-void rio_wvol_free(RioWVolH wv);
+/* Overwrite (create != 0: or add) field `name` on ray rayIdx from scaled
+ * int16 gates q (q = phys * parm_scale + parm_bias, `bad` = deleted). The
+ * field keeps its native type/scale; a gate whose original re-quantizes to
+ * q[i] keeps its original stored value; gates at or past ngates are left
+ * as they are. An edited value the native packing cannot hold re-packs the
+ * field as float, vol-wide (returns 2). 0 ok, 1 absent and !create, -1 err.*/
+int  rio_vol_put_ray_field_si16(RioVolH vh, int rayIdx, const char *name,
+                                const char *units, int ngates,
+                                double parm_scale, double parm_bias,
+                                short bad, const short *q, int create);
+int  rio_vol_remove_ray_field(RioVolH vh, int rayIdx, const char *name);
+void rio_vol_mark_written(RioVolH vh, int rayIdx);
+/* Write the vol over `path` in its source format, dropping the never-written
+ * rays of sweep sweep_idx. 0 ok, 1 nothing written, -1 error (Radx's error
+ * text in err[errcap], if err). The handle must be closed afterwards. */
+int  rio_vol_write_inplace(RioVolH vh, const char *path, int sweep_idx,
+                           char *err, int errcap);
 
 /* Radx::DataType_t mirror (must match Radx/Radx.hh ordering). */
 enum {

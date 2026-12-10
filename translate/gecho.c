@@ -44,7 +44,7 @@ static int min_gates=11, min_gatex;
 void dd_gecho(DGI_PTR dgi)
 {
     int i, jj, mark, rn=dgi->radar_num;
-    char *a,  str[256], name[12];
+    char *a,  str[2*DGI_PATH_LEN], name[12];
     int nt;
     char string_space[256], *str_ptrs[32];
 
@@ -171,7 +171,7 @@ void dd_gecho(DGI_PTR dgi)
 	     * build a filename and open the file
 	     */
 	    str_terminate(name, dgi->radar_name, 8);
-	    strcpy(str, dgi->directory_name);
+	    snprintf(str, sizeof(str) - 64, "%s", dgi->directory_name);
 	    dd_file_name("gde", (time_t)dgi->time, name, 0, str+strlen(str));
 	    if((gcs->fid[rn] = creat(str, PMODE)) < 0 ) {
 		printf("Error: %d opening file: %s\n", gcs->fid[rn], str );

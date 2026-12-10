@@ -563,17 +563,21 @@ int dd_position(int fid, int offset)
 
 void dd_rename_swp_file(struct dd_general_info *dgi)
 {
-    char *aa, *bb, str[256], str2[256], *qq=dgi->file_qualifier;
-    char file_name[88], scan_mode_mne[16], *cc, *sptrs[32];
+    char *aa, *bb, str[2*DGI_PATH_LEN+2], str2[2*DGI_PATH_LEN+2];
+    char dir[DGI_PATH_LEN+2], *qq=dgi->file_qualifier;
+    char file_name[DGI_PATH_LEN], scan_mode_mne[16], *cc, *sptrs[32];
     int nn, num_us = 0, sm, vn;
+    size_t room;
 
-    slash_path(str, dgi->directory_name);
-    strcat(str, dgi->sweep_file_name);
+    slash_path_n(dir, sizeof(dir), dgi->directory_name);
+    snprintf(str, sizeof(str), "%s%s", dir, dgi->sweep_file_name);
 
     /* create the new sweep file name
      */
-    strcpy(file_name, dgi->sweep_file_name);
+    snprintf(file_name, sizeof(file_name), "%s", dgi->sweep_file_name);
     bb = strstr(file_name, ".tmp");
+    if(!bb)
+      { bb = file_name + strlen(file_name); }
     sm = (dgi->prev_scan_mode < 0) ? dgi->dds->radd->scan_mode
       : dgi->prev_scan_mode;
     dd_scan_mode_mne(sm, scan_mode_mne );
@@ -594,19 +598,18 @@ void dd_rename_swp_file(struct dd_general_info *dgi)
 	{ sptrs[ num_us++ ] = aa+1; }
     }
 
+    room = sizeof(file_name) - strlen(file_name);
     if( num_us == 2 && strstr( qq, "min_accum" )) { /* rainfall files */
-      strcat( bb, "_" );
-      strcat( bb, sptrs[0] );
+      snprintf(file_name + strlen(file_name), room, "_%s", sptrs[0]);
     }
     else if( num_us > 2 ) {
-       strcat( bb, "_" );
-       strcat( bb, sptrs[2] );
+      snprintf(file_name + strlen(file_name), room, "_%s", sptrs[2]);
     }
 
-    strcpy(dgi->swp_que->file_name, file_name);
+    snprintf(dgi->swp_que->file_name, sizeof(dgi->swp_que->file_name)
+	     , "%s", file_name);
 
-    slash_path(str2, dgi->directory_name);
-    strcat(str2, dgi->swp_que->file_name);
+    snprintf(str2, sizeof(str2), "%s%s", dir, dgi->swp_que->file_name);
 
     if(Output_flag) {
       nn = rename ( str, str2);

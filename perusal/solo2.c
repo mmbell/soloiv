@@ -18,6 +18,10 @@
 # include <s2_protos.h>
 # include <soloedit_protos.h>
 # include <soloiv_core_protos.h>
+# include <input_sweepfiles.h>
+# ifdef SOLOIV_IO_BACKEND_RADX
+#   include "radar_io.h"
+# endif
 
 # include <stdarg.h>
 # include <errno.h>
@@ -304,10 +308,45 @@ int d_inSector( double ang, double ang1, double ang2)
 
 /* c------------------------------------------------------------------------ */
 
+/* Record which file, and which sweep of it, an edit pass started from
+ * frame_num is to work on: the file the frame's LEAD sweep shows and, for a
+ * multi-sweep volume, the sweep index that frame is displaying. The editor
+ * reads that sweep when it opens that file (ddswp_new_sweep_v3); without it
+ * every edit of a volume read -- and rewrote -- sweep 0. */
+void se_set_edit_target(int frame_num)
+{
+  WW_PTR wwptr = solo_return_wwptr(frame_num);
+  WW_PTR lead = (wwptr && wwptr->lead_sweep) ? wwptr->lead_sweep : wwptr;
+  struct dd_input_sweepfiles_v3 *dis = dd_return_sweepfile_structs_v3();
+  struct unique_sweepfile_info_v3 *usi = dis->usi_top;
+  struct dd_general_info *dgi;
+
+  if (!usi)
+    return;
+  usi->edit_file[0] = '\0';
+  usi->edit_sweep = 0;
+  if (!lead)
+    return;
+  g_strlcpy(usi->edit_file, lead->sweep->file_name, sizeof(usi->edit_file));
+  dgi = dd_window_dgi((int)lead->window_num);
+  if (dgi) {
+#ifdef SOLOIV_IO_BACKEND_RADX
+    usi->edit_sweep = rio_volume_nsweeps(dgi) > 0 ? rio_current_sweep(dgi)
+                                                   : dgi->rio_req_sweep;
+#else
+    usi->edit_sweep = dgi->rio_req_sweep;
+#endif
+  }
+}
+
+/* c------------------------------------------------------------------------ */
+
 int se_dump_sfic_widget(struct swp_file_input_control *sfic, int frame_num)
 {
   WW_PTR wwptr = solo_return_wwptr(frame_num);
   double t1,t2;
+
+  se_set_edit_target(frame_num);
 
   strcpy (sfic->directory_text, wwptr->sweep->directory_name);
   strcpy (sfic->directory, wwptr->sweep->directory_name);
@@ -2217,15 +2256,24 @@ void solo_def_params(struct dd_general_info *dgi, int *list, int num_parms)
      * return a list of parameter numbers to start the first plot
      */
     for(;;) {
+	int found = 0;
 	for(ii=0; ii < dgi->num_parms; ii++) {
 	    if(!dgi->dds->field_present[ii])
 		  continue;
+	    found++;
 	    *list++ = ii;
 	    if(--num_parms <= 0)
 		  break;
 	}
 	if(num_parms <= 0)
 	      break;
+	if(!found) {
+	    /* no field loaded (the sweep could not be read): cycling would
+	     * never end; plot parameter 0 */
+	    for(; num_parms > 0; num_parms--)
+		  *list++ = 0;
+	    break;
+	}
     }
 }
 /* c---------------------------------------------------------------------- */
@@ -2292,7 +2340,8 @@ int sii_default_startup (const gchar *swpfi_dir)
    solo_worksheet ();
 
    wwptr = solo_return_wwptr(0);
-   slash_path(wwptr->sweep->directory_name, swpfi_dir);
+   slash_path_n(wwptr->sweep->directory_name
+		, sizeof(wwptr->sweep->directory_name), swpfi_dir);
    solo_trigger_dir_rescans(wwptr->sweep->directory_name);
 
    nn = mddir_file_list_v3(0, wwptr->sweep->directory_name);

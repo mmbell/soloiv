@@ -795,16 +795,16 @@ se_flag_glitches (	/* #flag-glitches# */
     else
       { seds->deglitch_min_bins = min_bins = navg; }
 
-    if(seds->process_ray_count == 1) {
-	/*
-	 * set up 
-	 */
-       if( navg > que_size ) {
-	  if( que_size )
-	    { free( que ); }
-	  que = (int *)malloc( navg * sizeof( int ));
-	  que_size = navg;
-       }
+    /*
+     * The ring holds exactly navg values and is indexed modulo navg; que_size
+     * is only the allocated capacity (it never shrinks), so a smaller radius
+     * after a larger one must not index the ring modulo the capacity.
+     */
+    if( navg > que_size ) {
+       if( que_size )
+	 { free( que ); }
+       que = (int *)malloc( navg * sizeof( int ));
+       que_size = navg;
     }
     nc = dgi->clip_gate +1;
 
@@ -838,10 +838,11 @@ se_flag_glitches (	/* #flag-glitches# */
 	   else
 	     { mark = 0; }
 
-	   ndx_qctr = (ndx_qend - half + navg ) % que_size;
+	   ndx_qctr = (ndx_qend - half + navg ) % navg;
 	   qctr = que + ndx_qctr;
 
-	   if( good_bins >= min_bins && *qctr != bad ) {
+	   if( mm > half && good_bins >= min_bins && *qctr != bad ) {
+	      /* (the centre gate has been read: mm > half) */
 	      /*
 	       * do a test
 	       */
@@ -854,7 +855,7 @@ se_flag_glitches (	/* #flag-glitches# */
 		 *(flag + ndx_ss - half) = 1; /* flag this gate */
 	      }
 	   }
-	   ndx_qend = (ndx_qend +1) % que_size;
+	   ndx_qend = (ndx_qend +1) % navg;
 	}
     }
     return(1);

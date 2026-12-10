@@ -36,7 +36,7 @@ void dd_product_x(DGI_PTR dgi)
 {
     DDS_PTR dds=dgi->dds;
     int i, mark, rn=dgi->radar_num;
-    char *a,  str[256];
+    char *a,  str[2*DGI_PATH_LEN];
 
     if(!local_px_flag)
 	  return;
@@ -70,7 +70,7 @@ void dd_product_x(DGI_PTR dgi)
 	/*
 	 * build a filename and open the file
 	 */
-	strcpy(str, dgi->directory_name);
+	snprintf(str, sizeof(str) - 64, "%s", dgi->directory_name);
 	dd_file_name("xxx", (time_t)dgi->time
 		     , dd_radar_name(dds)
 		     , 0, str+strlen(str));
