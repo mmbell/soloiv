@@ -192,6 +192,44 @@ static void validation_action(GtkWidget *main_window, gpointer user_data)
         g_free(after);
     }
 
+    /* ---- (f) a command that refuses to run says why, once ---- */
+    {
+        static const struct { const char *fer, *why; } refused[] = {
+            { "threshold DBZ on NOPE below 0.3", "NOPE not found" },
+            { "header-value nonsense is 3", "is not a header value" },
+            { "header-value scan-mode is XYZ", "is not a valid scan-mode" },
+        };
+        int i;
+        for (i = 0; i < (int)G_N_ELEMENTS(refused); i++) {
+            gchar *m;
+            g_free(collect_messages());
+            do_it(refused[i].fer, "");
+            test_app_runner_pump(5);
+            m = collect_messages();
+            if (count_substr(m, refused[i].why) != 1)
+                FAIL("(f) \"%s\": expected one message \"%s\", got: %s",
+                     refused[i].fer, refused[i].why, m);
+            g_free(m);
+            if (seds->modified && !seds->punt)
+                FAIL("(f) \"%s\" let the edit run", refused[i].fer);
+        }
+        after = NULL;
+        g_assert_true(g_file_get_contents(path, &after, &alen, NULL));
+        if (alen != orig_len || memcmp(after, orig_bytes, alen) != 0)
+            FAIL("(f) the sweep file was rewritten");
+        g_free(after);
+        /* a mode by name gets past the parser */
+        g_free(collect_messages());
+        do_it("header-value scan-mode is RHI", "");
+        test_app_runner_pump(5);
+        {
+            gchar *m = collect_messages();
+            if (strstr(m, "is not a"))
+                FAIL("(f) scan-mode RHI: %s", m);
+            g_free(m);
+        }
+    }
+
     if (n_fail)
         g_error("%d command-box validation failures (see FAIL lines)", n_fail);
 }

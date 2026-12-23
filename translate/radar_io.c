@@ -78,6 +78,7 @@ struct rio_state {
   /* Fields rio_write_ray had to re-pack (an edited value did not fit their
    * native integer packing), for the notice rio_write_sweep_end posts. */
   char    repacked[256];
+  int     failed;           /* a ray could not be put back: do not save     */
   int     hdr_edits;        /* RIO_HDR_* values edited in the dgi           */
   int     hdr_lost;         /* ... of those, the ones the file cannot store */
 };
@@ -474,7 +475,7 @@ int rio_read_header(struct dd_general_info *dgi)
     rio_vol_close(st->vol);
     st->vol = NULL;
   }
-  st->dirty = 0;
+  st->dirty = st->failed = 0;
   st->repacked[0] = '\0';
   st->hdr_edits = st->hdr_lost = 0;
   if (!st->vol) {
@@ -1001,6 +1002,7 @@ int rio_write_ray(struct dd_general_info *dgi)
   }
   rio_vol_mark_written(st->vol, rayIdx);
   st->dirty = 1;
+  if (!ok) st->failed = 1;
   return ok;
 }
 
@@ -1031,7 +1033,12 @@ int rio_write_sweep_end(struct dd_general_info *dgi)
   if (rio_vol_ray(st->vol, st->sweep_start_ray, &ray) == 0)
     has_georef = ray.has_georef;
 
-  if (access(path, F_OK) == 0 && access(path, W_OK) != 0) {
+  if (st->failed) {
+    snprintf(rio_error, sizeof(rio_error),
+             "%s: an edited ray could not be stored", path);
+    fprintf(stderr, "rio_write_sweep_end: %s\n", rio_error);
+    rc = -1;
+  } else if (access(path, F_OK) == 0 && access(path, W_OK) != 0) {
     /* The Radx writers write a temp file and rename it over the target,
      * which succeeds for a read-only file in a writable directory: refuse
      * rather than replace a file the user made read-only. */

@@ -111,6 +111,9 @@ void se_cull_setup_input(struct solo_str_mgmt **top_ssm)
  * gs_complaints alone is not shown when the edit succeeds.
  * Returns 0, or -1 if the write failed.
  */
+/* how much of gs_complaints the user has already seen in a popup */
+static gsize complaints_shown = 0;
+
 int se_flush_sweep(int radar_num)
 {
    int rc = dd_flush(radar_num);
@@ -122,6 +125,7 @@ int se_flush_sweep(int radar_num)
 	 , (err && *err) ? err : "write failed");
       g_string_append (gs_complaints, msg);
       sii_message (msg);
+      complaints_shown = gs_complaints->len;
       g_free (msg);
    }
    else {
@@ -1066,6 +1070,7 @@ int se_process_data(int arg, struct ui_command *cmds, int time_series, int autom
      * and dump them to a temporary file
      */
     se_edit_summary();
+    complaints_shown = 0;
     /*
      * loop through the stack of radars
      */
@@ -1074,6 +1079,11 @@ int se_process_data(int arg, struct ui_command *cmds, int time_series, int autom
 	 * try to create a list of sweeps for the next radar
 	 */
 	if(!(se_gen_sweep_list()) || seds->punt) {
+	    if(seds->punt && gs_complaints->len > complaints_shown) {
+		/* a command refused to run: say why */
+		sii_message (gs_complaints->str + complaints_shown);
+		complaints_shown = gs_complaints->len;
+	    }
 	    if(!seds->batch_mode) {
 		se_set_sfic_from_frame(seds->popup_frame);
 		se_refresh_sfic_widget(seds->sfic);

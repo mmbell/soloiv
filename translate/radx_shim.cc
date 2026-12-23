@@ -1002,6 +1002,12 @@ int rio_vol_write_inplace(RioVolH vh, const char *path, int sweep_idx,
     }
     if (h->ncFormat >= 0)
       f.setNcFormat(static_cast<RadxFile::netcdf_format_t>(h->ncFormat));
+    /* LROSE bug: Cf2RadxFile writes the receiver bandwidth in MHz to a
+     * variable it reads back as Hz, so each save would divide it by 1e6.
+     * (NcfRadxFile converts.) Remove this once the library is fixed;
+     * test_edit_metadata_preserved_cf2 fails then. */
+    if (h->fileFormat == RIO_WFMT_CF2 && v.getRadarReceiverBandwidthMhz() > 0)
+      v.setRadarReceiverBandwidthMhz(v.getRadarReceiverBandwidthMhz() * 1.0e6);
     h->spent = true;
     int rc = f.writeToPath(v, std::string(path));
     if (rc != 0) {

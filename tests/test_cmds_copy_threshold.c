@@ -215,6 +215,17 @@ static void threshold_rows(void)
     EXPECT("T", 41, NAN);
     EXPECT("T", 40, 9.0);
 
+    start("threshold between");
+    edcmd_fill(dgi, "T", 9.0);
+    run("threshold T on S between -10.0 and 10.0");
+    for (g = 0; g < ng; g++)
+        EXPECT("T", g, isnan(s_val(g)) ||
+               (s_val(g) >= -10. && s_val(g) <= 10.) ? NAN : 9.0);
+    start("threshold between, one value");
+    TEG_CHECK(!edcmd_run(EDCMD_FER, "threshold T on S between -10.0"),
+              "%s: accepted", row);
+    g_free(teg_collect_messages());
+
     start("threshold on a field with a bias");
     edcmd_fill(dgi, "T", 3.0);
     edcmd_set(dgi, "T", 0, -8.0);

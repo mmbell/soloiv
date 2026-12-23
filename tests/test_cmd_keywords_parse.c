@@ -67,6 +67,7 @@ static char *sample(const char *tmplt)
         }
         if (g_str_has_prefix(p, "<field>")) g_string_append(s, "VEL");
         else if (g_str_has_prefix(p, "<integer>")) g_string_append(s, "4");
+        else if (g_str_has_prefix(p, "<value>")) g_string_append(s, "-1.5");
         else if (g_str_has_prefix(p, "<real>")) g_string_append(s, "-1.5");
         else if (g_str_has_prefix(p, "<where>")) g_string_append(s, "above");
         else g_string_append(s, "word");

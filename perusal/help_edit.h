@@ -558,7 +558,7 @@ static const gchar * forced_unfolding[] = {
 static const gchar * header_value[] = {
 "!  Help file for the \"header-value\" command which has the form:",
 " ",
-"    header-value <name> is <real>",
+"    header-value <name> is <value>",
 "!  Replace angle brackets and argument types with appropriate arguments.",
 " ",
 "!  Changes the value of the named variable in one of the headers",
@@ -582,8 +582,12 @@ static const gchar * header_value[] = {
 "    header-value corr-rot-angle by 5. degrees",
 "    header-value ipp1 is 1.1 milliseconds",
 "    header-value ipp2 is 1.0 milliseconds",
+"    header-value scan-mode is RHI",
+"    header-value diddle-elevation is 0.0",
+"!  replaces every elevation by 180 degrees minus the elevation;",
+"!  the value is not used",
 " ",
-"!  Tokens following the <real> are ignored but can be included to",
+"!  Tokens following the <value> are ignored but can be included to",
 "!  clarify the units of the header value",
 "!  \"rotation-angle\" and \"tilt-angle\" modify the platform header for",
 "!  every ray and modifying the \"rotation-angle\" is only useful for",
@@ -794,12 +798,14 @@ static const gchar * set_bad_flags[] = {
 static const gchar * threshold[] = {
 "!  Help file for the \"threshold\" command which has the form:",
 " ",
-"    threshold <field> on <field> <below>|<above> <real>",
+"    threshold <field> on <field> <below>|<above>|<between> <real> [and <real>]",
 "!  Replace angle brackets and argument types with appropriate arguments.",
 "  ",
 "!  Two example commands are:",
 "    threshold VT on NCP below 0.333",
 "    threshold VT on SW above 5.0",
+"!  \"between\" deletes the gates whose value is in the interval:",
+"    threshold VT on DZ between -5.0 and 5.0",
 };
 
 static const gchar * unconditional_delete[] = {

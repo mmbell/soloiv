@@ -291,6 +291,12 @@ static void case_constant(void)
     g_free(t);
 }
 
+/* a field the file does not have starts every ray as all bad flags */
+static void put_boundary(void)
+{
+    edcmd_fill(dgi, "TST", 1.5);
+}
+
 static void case_boundary(void)
 {
     static const int want[] = {0, 5};
@@ -298,11 +304,10 @@ static void case_boundary(void)
 
     fresh();
     edcmd_make_field(dgi, "TST", 10, 0);
-    edcmd_fill(dgi, "TST", 1.5);
     once("count-histogram on TST\nregular-histogram-parameters low 0 high 2 increment 1");
     edcmd_set_boundary(5, 9);
     seds->num_segments = 1;
-    run_rays(2, NULL);
+    run_rays(2, put_boundary);
     expect_bins("boundary", want, 2, 2);
     t = output_text();
     expect_text("boundary", t, "Missing:", 0, 0);
@@ -312,7 +317,7 @@ static void case_boundary(void)
     se_push_all_ssms(&seds->h_output);
     seds->boundary_exists = seds->use_boundary = YES;
     seds->num_segments = 0;
-    run_rays(2, NULL);
+    run_rays(2, put_boundary);
     CHECK(!seds->h_output, "boundary missing every ray printed an old histogram");
     seds->num_segments = 0;
     seds->boundary_exists = seds->use_boundary = NO;

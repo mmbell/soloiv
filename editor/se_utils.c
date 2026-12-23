@@ -1315,6 +1315,7 @@ struct solo_edit_stuff *return_sed_stuff(void)
 
 	ucm->keyword = "threshold";
 	ucm->cmd_proc = se_threshold_field;
+	ucm->xtra_tokens = 1;	/* the second value of "between" */
 	ucm_prev->next = ucm;
 	ucm_prev = ucm;
 
@@ -1877,7 +1878,7 @@ void se_all_fer_cmds(struct solo_list_mgmt *which)
     a = "for-each-ray";
     solo_add_list_entry(which, a, strlen(a));
 # endif
-    a = "header-value <name> is <real>";
+    a = "header-value <name> is <value>";
     solo_add_list_entry(which, a, strlen(a));
 
     a = "ignore-field <field>";
