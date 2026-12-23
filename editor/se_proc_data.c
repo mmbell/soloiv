@@ -1100,7 +1100,7 @@ int se_really_readin_cmds(void)
     short yy, mon, dd, hh, mm, ss, ms;
     double d;
     DD_TIME dts;
-    char *a, str[256];
+    char *a, str[512];
     struct sed_command_files *scf;
     struct solo_str_mgmt *ssm;
     struct solo_str_mgmt *ssmx;
@@ -1111,7 +1111,7 @@ int se_really_readin_cmds(void)
     scf = se_return_cmd_files_struct();
 
     slash_path(str, scf->directory_text);
-    strcat(str, scf->file_name_text);
+    g_strlcat(str, scf->file_name_text, sizeof(str));
 # ifdef obsolete
     if(*scf->comment_text) {
 	strcat(str, ".");
@@ -1363,7 +1363,7 @@ int se_write_sed_cmds(int arg, struct ui_command *cmds)
      * the data
      */
     int ii, nn, mark;
-    char *a, *b, *c, str[256], radar_name[12];
+    char *a, *b, *c, str[512], radar_name[12];
     DD_TIME dts;
     long tn;
     struct solo_str_mgmt *ssm;
@@ -1385,12 +1385,13 @@ int se_write_sed_cmds(int arg, struct ui_command *cmds)
     }
     slash_path(str, scf->directory_text);
     if(seds->last_radar_stack && strlen(seds->last_radar_stack->at)) {
-	strcpy(radar_name, seds->last_radar_stack->at);
+	g_strlcpy(radar_name, seds->last_radar_stack->at, sizeof(radar_name));
     }
     else if(strlen(sfic->radar_names_text)) {
 	a = dd_whiteout(sfic->radar_names_text);
 	b = dd_delimit(a);
-	for(c=radar_name; a < b; *c++ = *a++)
+	for(c=radar_name; a < b && c < radar_name +sizeof(radar_name) -1
+	    ; *c++ = *a++)
 	    ;
 	*c++ = '\0';
     }
@@ -1403,8 +1404,8 @@ int se_write_sed_cmds(int arg, struct ui_command *cmds)
 
     if(strlen(scf->comment_text)) {
 	se_fix_comment(scf->comment_text);
-	strcat(str, ".");
-	strcat(str, scf->comment_text);
+	g_strlcat(str, ".", sizeof(str));
+	g_strlcat(str, scf->comment_text, sizeof(str));
     }
     se_refresh_sed_files_widget(scf);
 
