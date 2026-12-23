@@ -143,7 +143,8 @@ se_ring_zap (		/* #remove-ring# */
     if((fn = dd_find_field(dgi, dst_name)) < 0) {
 	/* field not found
 	 */
-	uii_printf("Field to be de-ringed: %s not found\n", dst_name);
+	g_string_append_printf
+	  (gs_complaints, "Field to be de-ringed: %s not found\n", dst_name);
 	seds->punt = YES;
 	return(-1);
     }
@@ -154,6 +155,15 @@ se_ring_zap (		/* #remove-ring# */
 # endif
     zz = ss +nc;
     bad = dgi->dds->parm[fn]->bad_data;
+    /* dd_cell_num returns the nearest gate for a range off either end of the
+     * ray, so a ring entirely off the ray must be dropped here
+     */
+    rr = .5 * (dgi->dds->celvc->dist_cells[1] - dgi->dds->celvc->dist_cells[0]);
+    if(r1 > dgi->dds->celvc->dist_cells[nc-1] +rr ||
+       r2 < dgi->dds->celvc->dist_cells[0] -rr)
+	  return(fn);
+    if(r2 > dgi->dds->celvc->dist_cells[nc-1])
+	  r2 = dgi->dds->celvc->dist_cells[nc-1];
     g1 = dd_cell_num(dgi->dds, 0, r1);
     g2 = dd_cell_num(dgi->dds, 0, r2) +1;
     ss += g1;
@@ -184,16 +194,17 @@ se_fix_vortex_vels ( /* #fix-vortex-velocities# */
      * but switches to a trailing average once enough good points
      * have been encountered
      */
-    static int vConsts[16], *ctr, level_bias;
-    static double rcp_half_nyqL, d_round=.5;
+    static double vConsts[16], *ctr, rcp_half_nyqL, d_round=.5;
+    static int level_bias, levels;
     struct ui_command *cmdq=cmds+1; /* point to the first argument */
-    int fn, fnd, ii, jj, kk, mm, mark, nc, idiff, bad, vL, vS, levels;
-    double d, wvl, freq, prfL, prfS, ratioXY;
+    int fn, fnd, ii, jj, kk, mm, mark, nc, idiff, bad, badL, badS;
+    double d, vL, vS, wvl, freq, prfL, prfS, ratioXY;
     double av_nyqL, av_nyqS;
     char *name, *dst_name;
     char *vl="VL", *vs="VS";
     int fn_vl, fn_vs;
-    float *fptr, *ipptr, X, Y, scale, bias, rcp_scale;
+    float *fptr, *ipptr, X, Y, scale, bias;
+    float rcp_scaleL, biasL, rcp_scaleS, biasS;
 
     struct solo_edit_stuff *seds;
     struct dd_general_info *dgi;
@@ -220,7 +231,8 @@ se_fix_vortex_vels ( /* #fix-vortex-velocities# */
     nc = dgi->clip_gate +1;
 
     if((fn = dd_find_field(dgi, name)) < 0) {
-	uii_printf("Vortex velocity field: %s not found\n", name);
+	g_string_append_printf
+	  (gs_complaints, "Vortex velocity field: %s not found\n", name);
 	seds->punt = YES;
 	return(-1);
     }
@@ -232,7 +244,8 @@ se_fix_vortex_vels ( /* #fix-vortex-velocities# */
     zz = ss +nc;
 
     if((fn_vl = dd_find_field(dgi, vl)) < 0) {
-	uii_printf("Vortex velocity field: %s not found\n", name);
+	g_string_append_printf
+	  (gs_complaints, "Vortex velocity field: %s not found\n", vl);
 	seds->punt = YES;
 	return(-1);
     }
@@ -243,7 +256,8 @@ se_fix_vortex_vels ( /* #fix-vortex-velocities# */
 # endif
 
     if((fn_vs = dd_find_field(dgi, vs)) < 0) {
-	uii_printf("Vortex velocity field: %s not found\n", name);
+	g_string_append_printf
+	  (gs_complaints, "Vortex velocity field: %s not found\n", vs);
 	seds->punt = YES;
 	return(-1);
     }
@@ -255,18 +269,12 @@ se_fix_vortex_vels ( /* #fix-vortex-velocities# */
 
     bad = dds->parm[fn]->bad_data;
 
-    if(seds->process_ray_count == 1) {
+    if(seds->process_ray_count == 1 || seds->sweep_ray_count == 1) {
 	/*
 	 * set up constants
 	 * first calculate the average frequency
 	 */
 	parm = dds->parm[fn_vs];
-	scale = dds->parm[fn_vs]->parameter_scale;
-	bias = dds->parm[fn_vs]->parameter_bias;
-	/*
-	 * this assumes the scale and the bias are the same for
-	 * all three fields
-	 */
 	fptr = &radd->freq1;
 
 	for(d=0, ii=0, kk=1; ii < 5; ii++, kk<<=1) {
@@ -275,7 +283,8 @@ se_fix_vortex_vels ( /* #fix-vortex-velocities# */
 	    }
 	}
 	/* frequency is in Ghz */
-	wvl = SPEED_OF_LIGHT/((d/(double)(radd->num_freq_trans)) * 1.e9);
+	wvl = d > 0 && radd->num_freq_trans > 0 ?
+	  SPEED_OF_LIGHT/((d/(double)(radd->num_freq_trans)) * 1.e9) : 0;
 	/*
 	 * get the PRFs
 	 */
@@ -288,7 +297,7 @@ se_fix_vortex_vels ( /* #fix-vortex-velocities# */
 	 * the interpulse period is in milliseconds
 	 */
 	ipptr = &radd->interpulse_per1;
-	prfS = 1./(*(ipptr + ii) *.001);
+	prfS = ii < 5 && *(ipptr + ii) > 0 ? 1./(*(ipptr + ii) *.001) : 0;
 	parm = dds->parm[fn_vl];
 
 	for(ii=0, kk=1; ii < 5; ii++, kk<<=1) {
@@ -296,16 +305,30 @@ se_fix_vortex_vels ( /* #fix-vortex-velocities# */
 		break;
 	    }
 	}
-	prfL = 1./(*(ipptr + ii) *.001);
+	prfL = ii < 5 && *(ipptr + ii) > 0 ? 1./(*(ipptr + ii) *.001) : 0;
 
-	X = prfS/(prfS - prfL);
-	Y = prfL/(prfS - prfL);
-	ratioXY = prfS/prfL;
-	levels = (int)(X + Y + .1);
+	/* not all readers supply the frequencies and interpulse periods */
+	levels = 0;
+	if(wvl > 0 && prfL > 0 && prfS > 1.05 * prfL) {
+	    X = prfS/(prfS - prfL);
+	    Y = prfL/(prfS - prfL);
+	    ratioXY = prfS/prfL;
+	    levels = (int)(X + Y + .1);
+	}
+	/* the constants below only hold for PRFs in the ratio 5 to 4 */
+	if(levels != 9) {
+	    g_string_append_printf
+	      (gs_complaints, "fix-vortex-velocities needs the frequency and "
+	       "two PRFs in the ratio 5 to 4;\n%s has wavelength %.4f m, "
+	       "PRFs %.1f (VS) and %.1f (VL)\n"
+	       , dgi->sweep_file_name, wvl, prfS, prfL);
+	    seds->punt = YES;
+	    return(-1);
+	}
 	level_bias = levels/2;
 	av_nyqS = .25 * wvl * prfS;
 	av_nyqL = .25 * wvl * prfL;
-	rcp_half_nyqL = 1./DD_SCALE((.5 * av_nyqL), scale, bias);
+	rcp_half_nyqL = 1./(.5 * av_nyqL);
 	ctr = &vConsts[level_bias];
 	*ctr = 0;
 
@@ -315,25 +338,25 @@ se_fix_vortex_vels ( /* #fix-vortex-velocities# */
 		 * by half the nyquist velocity
 		 */
 	    case 1:		/*  */
-		d = DD_SCALE(av_nyqL * (1. + ratioXY), scale, bias);
+		d = av_nyqL * (1. + ratioXY);
 		*(ctr - ii) = d;
 		*(ctr + ii) = -d;
 		break;
 
 	    case 2:
-		d = DD_SCALE(2. * av_nyqL * (1. + ratioXY), scale, bias);
+		d = 2. * av_nyqL * (1. + ratioXY);
 		*(ctr - ii) = d;
 		*(ctr + ii) = -d;
 		break;
 
 	    case 3:
-		d = DD_SCALE(av_nyqL * (2. + ratioXY), scale, bias);
+		d = av_nyqL * (2. + ratioXY);
 		*(ctr - ii) = -d;
 		*(ctr + ii) = d;
 		break;
 
 	    case 4:
-		d = DD_SCALE(av_nyqL, scale, bias);
+		d = av_nyqL;
 		*(ctr - ii) = -d;
 		*(ctr + ii) = d;
 		break;
@@ -342,26 +365,42 @@ se_fix_vortex_vels ( /* #fix-vortex-velocities# */
 	/* vS corresponds to V1 in some of the documentation
 	 * and vL corresponds to V2
 	 */
-	rcp_scale = 1./scale;
 	d = -2. * av_nyqL;
 
 	for(ii=0; ii < levels; ii++) {
-	    uii_printf("dual prt const: %6.2f for (vs-vl) = %8.4f\n"
-		      , DD_UNSCALE(vConsts[ii], rcp_scale, bias)
-		      , d);
+	    printf("dual prt const: %6.2f for (vs-vl) = %8.4f\n"
+		      , vConsts[ii], d);
 	    d += .5 * av_nyqL;
 	}
     }
 
+    /* the three fields need not have the same scale and bias */
+    scale = dds->parm[fn]->parameter_scale;
+    bias = dds->parm[fn]->parameter_bias;
+    badL = dds->parm[fn_vl]->bad_data;
+    rcp_scaleL = 1./dds->parm[fn_vl]->parameter_scale;
+    biasL = dds->parm[fn_vl]->parameter_bias;
+    badS = dds->parm[fn_vs]->bad_data;
+    rcp_scaleS = 1./dds->parm[fn_vs]->parameter_scale;
+    biasS = dds->parm[fn_vs]->parameter_bias;
 
     for(; ss < zz; ss++,bnd++,vl_ptr++,vs_ptr++) {
-	if(!bnd)
+	if(!(*bnd))
 	      continue;
-	vS = *vs_ptr;
-	vL = *vl_ptr;
-	kk = d = ((double)vS - (double)vL) * rcp_half_nyqL + level_bias
-	      + d_round;
-	*ss = ((vS + vL) >> 1) + vConsts[kk];
+	if(*vs_ptr == badS || *vl_ptr == badL) {
+	    *ss = bad;
+	    continue;
+	}
+	vS = DD_UNSCALE((double)*vs_ptr, rcp_scaleS, biasS);
+	vL = DD_UNSCALE((double)*vl_ptr, rcp_scaleL, biasL);
+	d = floor((vS - vL) * rcp_half_nyqL + level_bias + d_round);
+	if(d < 0 || d >= levels) { /* no true velocity gives this pair */
+	    *ss = bad;
+	    continue;
+	}
+	kk = d;
+	d = DD_SCALE(.5 * (vS + vL) + vConsts[kk], scale, bias);
+	*ss = d > 32767. || d < -32767. ? bad : d;
     }
 
     return(1);
@@ -592,7 +631,8 @@ se_flag_freckles (	/* #flag-freckles# */
     mm = strlen(name);
 
     if((fn = dd_find_field(dgi, name)) < 0) {
-	uii_printf("Field to be unfolded: %s not found\n", name);
+	g_string_append_printf
+	  (gs_complaints, "Field to be defreckled: %s not found\n", name);
 	seds->punt = YES;
 	return(-1);
     }
@@ -601,11 +641,18 @@ se_flag_freckles (	/* #flag-freckles# */
 # else
     ss = (short *)((char *)dds->rdat[fn] +sizeof(struct paramdata_d));
 # endif
+    /* a difference, so the bias does not apply */
     scaled_thr = DD_SCALE(seds->freckle_threshold
-		   , dds->parm[fn]->parameter_scale
-		   , dds->parm[fn]->parameter_bias);
+		   , dds->parm[fn]->parameter_scale, 0);
     bad = dds->parm[fn]->bad_data;
     navg = seds->freckle_avg_count;
+    if(navg < 1) {
+	g_string_append_printf
+	  (gs_complaints, "freckle-average must be at least 1 gate, not %d\n"
+	   , navg);
+	seds->punt = YES;
+	return(-1);
+    }
     rcp_ngts = 1./navg;
 
     if(seds->process_ray_count == 1) {
@@ -769,7 +816,8 @@ se_flag_glitches (	/* #flag-glitches# */
     mm = strlen(name);
 
     if((fn = dd_find_field(dgi, name)) < 0) {
-	uii_printf("Field to be deglitched: %s not found\n", name);
+	g_string_append_printf
+	  (gs_complaints, "Field to be deglitched: %s not found\n", name);
 	seds->punt = YES;
 	return(-1);
     }
@@ -778,22 +826,20 @@ se_flag_glitches (	/* #flag-glitches# */
 # else
     ss = (short *)((char *)dds->rdat[fn] +sizeof(struct paramdata_d));
 # endif
+    /* a difference, so the bias does not apply */
     scaled_thr = DD_SCALE(seds->deglitch_threshold
-		   , dds->parm[fn]->parameter_scale
-		   , dds->parm[fn]->parameter_bias);
+		   , dds->parm[fn]->parameter_scale, 0);
     bad = dds->parm[fn]->bad_data;
-    if( seds->deglitch_radius < 1 )
-      { seds->deglitch_radius = 3; }
-    navg = seds->deglitch_radius *2 +1;
+    /* the defaults must not be written back into seds: the settings are kept
+     * for later passes, where the radius (and so the default minimum) may be
+     * different
+     */
+    navg = (seds->deglitch_radius < 1 ? 3 : seds->deglitch_radius) *2 +1;
     half = navg/2;
 
-    if( seds->deglitch_min_bins > 0 ) {
-      if( seds->deglitch_min_bins > navg )
-	{ seds->deglitch_min_bins = navg; }
-      min_bins = seds->deglitch_min_bins;
-    }
-    else
-      { seds->deglitch_min_bins = min_bins = navg; }
+    min_bins = seds->deglitch_min_bins;
+    if( min_bins < 1 || min_bins > navg )
+      { min_bins = navg; }
 
     /*
      * The ring holds exactly navg values and is indexed modulo navg; que_size
@@ -900,7 +946,8 @@ se_despeckle (		/* #despeckle# */
     if((fn = dd_find_field(dgi, dst_name)) < 0) {
 	/* field not found
 	 */
-	uii_printf("Field to be thresholded: %s not found\n", dst_name);
+	g_string_append_printf
+	  (gs_complaints, "Field to be despeckled: %s not found\n", dst_name);
 	seds->punt = YES;
 	return(-1);
     }
@@ -916,18 +963,22 @@ se_despeckle (		/* #despeckle# */
      * loop through the data
      */
 
-    for(; ss < zz; ss++,bnd++) {
-	/* move to first good gate inside a boundary
+    for(; ss < zz;) {
+	if(*ss == bad) {
+	    ss++; bnd++;
+	    continue;
+	}
+	/* find the length of this run of good gates. This does not depend on
+	 * the boundary: a piece cut off a long run by the edge of the
+	 * boundary is not a speckle
 	 */
-	for(; ss < zz && (*ss == bad || !(*bnd)); ss++,bnd++);
-	if(ss >= zz) break;
-	/* now move forward to the next bad flag
-	 */
-	for(tt=ss,nn=0; ss < zz && *bnd && *ss != bad; nn++,ss++,bnd++);
-	if(!(*bnd) || nn > a_speckle)
-	      continue;		/* not a speckle or outside boundary */
-	for(;tt < ss;)
-	      *tt++ = bad;	/* zap speckle */
+	for(tt=ss,nn=0; ss < zz && *ss != bad; nn++,ss++,bnd++);
+	if(nn > a_speckle)
+	      continue;		/* not a speckle */
+	for(; tt < ss; tt++) {	/* zap speckle inside the boundary */
+	    if(*(bnd -(ss-tt)))
+		  *tt = bad;
+	}
     }
     return(fn);
 }  

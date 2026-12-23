@@ -1864,7 +1864,10 @@ int se_use_bnd(int arg, struct ui_command *cmds)
     seds = return_sed_stuff();
     if(seds->finish_up)
 	  return(1);
-    if(strncmp(cmds->uc_text, "dont", 4) == 0) {
+    /* with no boundary drawn the mask array still holds the gates of the
+     * last ray that had one, so use-boundary must not install it
+     */
+    if(strncmp(cmds->uc_text, "dont", 4) == 0 || !seds->boundary_exists) {
 	seds->use_boundary = NO;
 	seds->boundary_mask = seds->all_ones_array;
     }
