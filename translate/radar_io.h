@@ -81,12 +81,38 @@ int rio_current_sweep(struct dd_general_info *dgi);
 
 /* Write the current edited ray (qdat_ptrs) back into the cached source
  * RadxVol that rio_read_header/rio_read_ray read it from (read-modify-write).
- * Only field data changes; ray geometry and every piece of metadata stay as
- * read. A field slot whose 8-char name still matches its source field is
+ * Only field data and the header values marked with rio_mark_header_edit
+ * change; everything else stays as read. A field slot whose 8-char name still matches its source field is
  * written under the full Radx name; any other present slot is a new field.
  * Source fields not written for this ray (ignore-field) are removed from it.
  * Returns 1 on success, 0 on failure. */
 int rio_write_ray(struct dd_general_info *dgi);
+
+/* Header values an edit has changed in the dgi (the editor's header-value
+ * command). rio_write_ray writes back only the values marked here, and of
+ * those only the ones that differ from the file; the rest of the geometry
+ * and metadata stays exactly as read. */
+enum {
+  RIO_HDR_NYQUIST   = 1 << 0,    /* radd->eff_unamb_vel      */
+  RIO_HDR_FIXED     = 1 << 1,    /* swib->fixed_angle        */
+  RIO_HDR_RANGE0    = 1 << 2,    /* celv: first cell         */
+  RIO_HDR_SPACING   = 1 << 3,    /* celv: cell spacing       */
+  RIO_HDR_LAT       = 1 << 4,    /* radd + asib              */
+  RIO_HDR_LON       = 1 << 5,
+  RIO_HDR_ALT       = 1 << 6,
+  RIO_HDR_AGL       = 1 << 7,    /* asib->altitude_agl       */
+  RIO_HDR_SCAN_MODE = 1 << 8,    /* radd->scan_mode          */
+  RIO_HDR_IPP1      = 1 << 9,    /* radd->interpulse_per1/2  */
+  RIO_HDR_IPP2      = 1 << 10,
+  RIO_HDR_TILT      = 1 << 11,   /* asib */
+  RIO_HDR_ROTATION  = 1 << 12,
+  RIO_HDR_ELEVATION = 1 << 13,   /* ryib */
+  RIO_HDR_AZIMUTH   = 1 << 14
+};
+
+/* Mark header value(s) `what` (RIO_HDR_*) of the loaded sweep as edited.
+ * Lasts until the next header read. No-op for a legacy-DORADE dgi. */
+void rio_mark_header_edit(struct dd_general_info *dgi, int what);
 
 /* Write the edited volume over dgi->directory_name + the source file's base
  * name, in the source's own format (CfRadial-1 / CfRadial-2 / DORADE; whole
@@ -102,7 +128,7 @@ const char *rio_last_write_error(void);
 
 /* A notice for the user from the last rio_write_sweep_end ("" if none):
  * e.g. a field re-packed as float because an edited value did not fit its
- * integer packing in the file. Valid until the next rio_write_sweep_end. */
+ * integer packing in the file, or a header value the file cannot store. Valid until the next rio_write_sweep_end. */
 const char *rio_last_write_notice(void);
 
 /* True if this dgi's sweep is being read through the Radx backend (and so
@@ -136,6 +162,7 @@ typedef struct {
   long   start_time_secs;
   double beam_width_h_deg;     /* radar beam widths (Radx -9999 if absent) */
   double beam_width_v_deg;
+  double agl_km;               /* fixed radar's height above ground, or 0 */
 } RioRadar;
 
 typedef struct {
@@ -155,6 +182,7 @@ typedef struct {
   double altitude_agl_km;
   double ew_wind, ns_wind, vert_wind;                   /* m/s */
   double heading_rate, pitch_rate;                      /* deg/s */
+  double ipp1_ms, ipp2_ms;     /* interpulse periods, 0 if absent */
 } RioRay;
 
 /* Correction factors, in DORADE CFAC order. */
@@ -205,6 +233,24 @@ int  rio_vol_put_ray_field_si16(RioVolH vh, int rayIdx, const char *name,
                                 short bad, const short *q, int create);
 int  rio_vol_remove_ray_field(RioVolH vh, int rayIdx, const char *name);
 void rio_vol_mark_written(RioVolH vh, int rayIdx);
+
+/* Edited header values for one ray, in the units of RioRay / RioRadar.
+ * Only the members named by the RIO_HDR_* mask are read. */
+typedef struct {
+  double nyquist_mps, fixed_angle;
+  double start_range_km, gate_spacing_km;
+  double lat_deg, lon_deg, alt_km, agl_km;
+  double ipp1_ms, ipp2_ms;
+  double tilt, rotation, el_deg, az_deg;
+  int    sweep_mode;           /* Radx::SweepMode_t */
+} RioHeader;
+
+/* Put the header values `what` on ray rayIdx (and on sweep sweep_idx or the
+ * volume where the file keeps them there). A value equal, as float, to what
+ * the file holds is left alone. Returns the mask of values this file has no
+ * place for (0: all stored), or -1 on error. */
+int  rio_vol_put_header(RioVolH vh, int rayIdx, int sweep_idx, int what,
+                        const RioHeader *hdr);
 /* Write the vol over `path` in its source format, dropping the never-written
  * rays of sweep sweep_idx. 0 ok, 1 nothing written, -1 error (Radx's error
  * text in err[errcap], if err). The handle must be closed afterwards. */

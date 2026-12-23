@@ -15,6 +15,9 @@ static char vcid[] = "$Id$";
 # include <soloedit_protos.h>
 # include <soloiv_core_protos.h>
 # include <glib.h>
+# ifdef SOLOIV_IO_BACKEND_RADX
+# include <radar_io.h>
+# endif
 
 extern GString *gs_complaints;
 
@@ -36,7 +39,8 @@ se_rescale_field (		/* #rescale-field# */
     struct ui_command *cmds
 )	
 {
-    /* routine to remove a ring of data; e.g. a test pulse
+    /* change the scale and bias a field is packed with; its physical
+     * values stay the same
      */
     struct ui_command *cmdq=cmds+1; /* point to the first argument */
     struct solo_edit_stuff *seds;
@@ -44,8 +48,9 @@ se_rescale_field (		/* #rescale-field# */
     struct dds_structs *dds;
 
     char *dst_name;
-    float scale, bias, rcp_scale, x, old_bias;
-    int ii, mark;
+    float scale, bias, rcp_scale, x, old_scale, old_bias;
+    double d;
+    int ii, mark, reset_by_ray;
     int nc, fn, bad;
     short  *ss, *zz, *tt;
 
@@ -67,19 +72,41 @@ se_rescale_field (		/* #rescale-field# */
     if((fn = dd_find_field(dgi, dst_name)) < 0) {
 	/* field not found
 	 */
-	uii_printf("Field to be rescaled: %s not found\n", dst_name);
+	g_string_append_printf
+	  (gs_complaints, "Field to be rescaled: %s not found\n", dst_name);
 	seds->punt = YES;
 	return(-1);
     }
-    if(dgi->new_sweep) {
-      /* nab and keep the old scale and bias */
-      seds->old_scale[fn] = dgi->dds->parm[fn]->parameter_scale;
-      seds->old_bias[fn] = dgi->dds->parm[fn]->parameter_bias;
-      dgi->dds->parm[fn]->parameter_scale = scale;
-      dgi->dds->parm[fn]->parameter_bias = bias;
+    if(scale == 0) {
+	g_string_append_printf
+	  (gs_complaints, "Cannot rescale %s to a scale of 0\n", dst_name);
+	seds->punt = YES;
+	return(-1);
     }
-    rcp_scale = 1./seds->old_scale[fn];
-    old_bias = seds->old_bias[fn];
+    old_scale = dgi->dds->parm[fn]->parameter_scale;
+    old_bias = dgi->dds->parm[fn]->parameter_bias;
+    /*
+     * The Radx reader starts every ray with the file's own scale and bias,
+     * and a new field holds data in its current ones. Only the legacy
+     * reader leaves the new scale over data still packed with the old.
+     */
+    reset_by_ray = fn >= dgi->source_num_parms;
+# ifdef SOLOIV_IO_BACKEND_RADX
+    if(rio_is_managed(dgi))
+	  reset_by_ray = YES;
+# endif
+    if(!reset_by_ray) {
+	if(dgi->new_sweep) {
+	    /* nab and keep the old scale and bias */
+	    seds->old_scale[fn] = old_scale;
+	    seds->old_bias[fn] = old_bias;
+	}
+	old_scale = seds->old_scale[fn];
+	old_bias = seds->old_bias[fn];
+    }
+    dgi->dds->parm[fn]->parameter_scale = scale;
+    dgi->dds->parm[fn]->parameter_bias = bias;
+    rcp_scale = 1./old_scale;
 
 # ifdef NEW_ALLOC_SCHEME
     ss = (short *)dgi->dds->qdat_ptrs[fn];
@@ -97,7 +124,16 @@ se_rescale_field (		/* #rescale-field# */
 	if(*ss == bad)
 	      continue;	
 	x = DD_UNSCALE((float)(*ss), rcp_scale, old_bias);
-	*ss = DD_SCALE(x, scale, bias);
+	d = DD_SCALE(x, scale, bias);
+	if(d < -32768. || d > 32767. || d == bad) {
+	    /* it would wrap around to some other value */
+	    g_string_append_printf
+	      (gs_complaints, "%s: %g does not fit in 16 bits with a scale of"
+	       " %g and a bias of %g\n", dst_name, x, scale, bias);
+	    seds->punt = YES;
+	    return(-1);
+	}
+	*ss = d;
     }
     return(fn);
 }
