@@ -1115,7 +1115,7 @@ int se_compare_bnds(char *aa, char *bb, int size)
     for(; aa < ee; ) {
 	gda = (struct generic_descriptor *)aa;
 	gdb = (struct generic_descriptor *)bb;
-	if(gda->sizeof_struct != gdb->sizeof_struct)
+	if(gda->sizeof_struct != gdb->sizeof_struct || gda->sizeof_struct < 8)
 	      return(1);
 
 	if(!strncmp(aa, "BDHD", 4)) {
@@ -1772,8 +1772,50 @@ int se_sizeof_bnd_set(void)
 }
 /* c------------------------------------------------------------------------ */
 
+_Static_assert(sizeof(struct boundary_header) == 76,
+	       "struct boundary_header is a file format");
+_Static_assert(sizeof(struct point_in_space) == 128,
+	       "struct point_in_space is a file format");
+
+/* Boundaries saved by 64-bit builds before the header went back to 32-bit
+ * integers have a 128-byte header with 64-bit ones. Convert it to *bh;
+ * returns its size in the file, or 0 if this is not such a header.
+ */
+static int se_crack_bdhd64(const char *cc, const char *ee
+			   , struct boundary_header *bh)
+{
+    int64_t vals[10], force;
+
+    if(ee - cc < 128)
+	  return(0);
+    memcpy(vals, cc+8, sizeof(vals));
+    if(vals[0] != 128)
+	  return(0);
+    memcpy(&force, cc+120, sizeof(force));
+    memset(bh, 0, sizeof(*bh));
+    memcpy(bh->name_struct, cc, 4);
+    bh->sizeof_struct = sizeof(*bh);
+    bh->time_stamp = vals[1];
+    bh->offset_to_origin_struct = sizeof(*bh);
+    bh->type_of_info = vals[3];
+    bh->num_points = vals[4];
+    bh->offset_to_first_point = sizeof(*bh) + sizeof(struct point_in_space);
+    bh->sizeof_boundary_point = sizeof(struct point_in_space);
+    bh->xy_plane_horizontal = vals[7];
+    bh->open_boundary = vals[8];
+    bh->version = vals[9];
+    memcpy(bh->radar_name, cc+88, sizeof(bh->radar_name));
+    memcpy(bh->user_id, cc+100, sizeof(bh->user_id));
+    bh->force_inside_outside = force;
+    return(128);
+}
+/* c------------------------------------------------------------------------ */
+
 void se_unpack_bnd_buf(char *buf, int size)
 {
+    struct boundary_header bh64;
+    struct point_in_space pisp_buf;
+    int is_bh64;
     int len, gottaSwap=NO;
     unsigned int gdsos;
     struct solo_click_info *sci;
@@ -1792,12 +1834,25 @@ void se_unpack_bnd_buf(char *buf, int size)
     sebs->num_boundaries = 0;
     sebs->absorbing_boundary = YES;
 
-    for(;;) {
-	gd = (struct generic_descriptor *)cc;
-	gdsos = gd->sizeof_struct;
+    for(; cc < ee;) {
+	is_bh64 = NO;
+	gdsos = 0;
+	if(ee - cc >= (long)sizeof(struct generic_descriptor))
+	   { memcpy(&gdsos, cc+4, sizeof(gdsos)); }
 	if(gdsos > MAX_REC_SIZE) {
 	   gottaSwap = YES;
-	   swack4(&gd->sizeof_struct, &gdsos);
+	   swack4(cc+4, &gdsos);
+	}
+	else if(gdsos == 0 && !strncmp(cc, "BDHD", 4)) {
+	   is_bh64 = YES;
+	   gdsos = se_crack_bdhd64(cc, ee, &bh64);
+	}
+	if(gdsos < sizeof(struct generic_descriptor) || gdsos > ee - cc ||
+	   (!strncmp(cc, "BDHD", 4) && gdsos < sizeof(struct boundary_header)) ||
+	   (!strncmp(cc, "PISP", 4) && gdsos < sizeof(struct point_in_space))) {
+	   sii_message("The boundary is damaged; only the part before the "
+		       "damage was loaded\n");
+	   break;
 	}
 
 	if(!strncmp(cc, "BDHD", 4)) {
@@ -1809,17 +1864,20 @@ void se_unpack_bnd_buf(char *buf, int size)
 	    }
 	    se_clr_current_bnd();
 
-	    if(gottaSwap) {
+	    if(is_bh64) {
+	       *ob->bh = bh64;
+	    }
+	    else if(gottaSwap) {
 	       se_crack_bdhd (cc, ob->bh, (int)0);
 	    }
 	    else {
-	       memcpy(ob->bh, cc, gdsos);
+	       memcpy(ob->bh, cc, sizeof(struct boundary_header));
 	    }
 	    if(!sebs->num_boundaries++) {
-		memcpy(sebs->bh, ob->bh, gdsos);
+		memcpy(sebs->bh, ob->bh, sizeof(struct boundary_header));
 	    }
 	}
-	else if(!strncmp(cc, "PISP", 4)) {
+	else if(!strncmp(cc, "PISP", 4) && sebs->num_boundaries) {
 	   if(gottaSwap) {
 	      if(!pisp_swap) {
 		 pisp_swap = (char *)malloc(sizeof(struct point_in_space));
@@ -1829,10 +1887,13 @@ void se_unpack_bnd_buf(char *buf, int size)
 	      sebs->pisp = (struct point_in_space *)pisp_swap;
 	   }
 	   else {
-	      sebs->pisp = (struct point_in_space *)cc;
+	      /* the records need not be aligned for the doubles in them */
+	      memcpy(&pisp_buf, cc, sizeof(pisp_buf));
+	      sebs->pisp = &pisp_buf;
 	   }	    
+	    sebs->pisp->id[sizeof(sebs->pisp->id) -1] = '\0';
 	    if(strstr(sebs->pisp->id, "BND_ORIGIN")) {
-		memcpy(sebs->origin, cc, gdsos);
+		memcpy(sebs->origin, sebs->pisp, sizeof(struct point_in_space));
 	    }
 	    else {
 		sci = clear_click_info();
@@ -1848,10 +1909,8 @@ void se_unpack_bnd_buf(char *buf, int size)
 	    }
 	}
 	cc += gdsos;
-	if(cc >= ee) {
-	    break;
-	}
     }
+    sebs->pisp = NULL;
     sebs->absorbing_boundary = NO;
 }
 /* c------------------------------------------------------------------------ */
@@ -2032,7 +2091,7 @@ char * absorb_zmap_bnd(char *ifile, int skip, int *nbytes)
     /* routine to read in a zmap file and convert it to a boundary
      */
     FILE *fs;
-    char str[256], *aa, *cc, *ee, line[256], *str_ptrs[32], mess[512], *bbuf;
+    char str[256], *aa, *cc, *ee, line[256], *str_ptrs[128], mess[512], *bbuf;
     int ii, jj, len, lenx, mark, nt, trip=0;
     int max_pts = 0;
     int point_count = 1;
@@ -2051,7 +2110,7 @@ char * absorb_zmap_bnd(char *ifile, int skip, int *nbytes)
     memcpy( &pisp, wwptr->radar_location
 	    , sizeof( struct point_in_space ) );
     dgi = dd_window_dgi( 0 );
-    strcpy( str, ifile );
+    g_strlcpy( str, ifile, sizeof( str ));
 
     if(!(fs = fopen(str, "r"))) {
 	snprintf(mess, sizeof(mess), "Unable to open zmap boundary file %s\n", str);
@@ -2118,6 +2177,7 @@ char * absorb_zmap_bnd(char *ifile, int skip, int *nbytes)
 	    point_count++;
 	}
     }
+    fclose( fs );
     return( bbuf );
 }
 /* c------------------------------------------------------------------------ */
@@ -2129,7 +2189,7 @@ int absorb_zmap_pts(struct zmap_points **top, char *ifile)
 
     FILE *fs;
     char str[256], *aa, *bb, line[256], mess[512];
-    char *sptrs[32];
+    char *sptrs[128];
     int mark, nt, nn, point_count = 0;
     double d;
     struct zmap_points * zmp, *zmpt, *zmpl = NULL;
@@ -2137,7 +2197,7 @@ int absorb_zmap_pts(struct zmap_points **top, char *ifile)
     float lon_ss, lat_ss;
 
 
-    strcpy( str, ifile );
+    g_strlcpy( str, ifile, sizeof( str ));
 
     if(!(fs = fopen(str, "r"))) {
 	snprintf(mess, sizeof(mess), "Unable to open zmap points file %s\n", str);
@@ -2155,6 +2215,9 @@ int absorb_zmap_pts(struct zmap_points **top, char *ifile)
 
 	strcpy( str, line );
 	nt = dd_tokens( str, sptrs );
+
+	if( nt < 4 )		/* blank or incomplete line */
+	  { continue; }
 
 	if( !strcmp( sptrs[0], "type" ))
 	  { continue; }
@@ -2178,7 +2241,7 @@ int absorb_zmap_pts(struct zmap_points **top, char *ifile)
 	}
 	zmpl = zmp;
 
-	nn = sscanf( line, "%s%s%d%d%f%d%d%f", zmp->list_id, zmp->id
+	nn = sscanf( line, "%15s%47s%d%d%f%d%d%f", zmp->list_id, zmp->id
 		     , &lon, &lon_mm, &lon_ss, &lat, &lat_mm, &lat_ss );
 
 	if( nn == 8 ) {		/* two styles of input */
@@ -2191,10 +2254,19 @@ int absorb_zmap_pts(struct zmap_points **top, char *ifile)
 	  zmp->lat = atof( sptrs[2] );
 	  zmp->lon = atof( sptrs[3] );
 	}
-	strcpy( zmp->list_id, sptrs[0] ); /* nasa id */
-	strcpy( zmp->id, sptrs[1] ); /* network id */
+	g_strlcpy( zmp->list_id, sptrs[0], sizeof( zmp->list_id )); /* nasa id */
+	g_strlcpy( zmp->id, sptrs[1], sizeof( zmp->id )); /* network id */
     }
+    fclose( fs );
 
+    if( zmpl ) {		/* drop what is left of a longer, older list */
+	zmpt = zmpl->next;
+	zmpl->next = NULL;
+	for(; zmpt; zmpt = zmp ) {
+	    zmp = zmpt->next;
+	    free( zmpt );
+	}
+    }
     return( point_count );
 }
 
@@ -2291,7 +2363,7 @@ int xabsorb_zmap_pts( top, ifile )
     struct zmap_points * zmp, *zmpt, *zmpl = NULL;
 
 
-    strcpy( str, ifile );
+    g_strlcpy( str, ifile, sizeof( str ));
     lname[0] = '\0';
 
     if(!(fs = fopen(str, "r"))) {
@@ -2443,6 +2515,9 @@ int list_zmap_values(char *fname, int frame)
 	theta = atan2( pisp.y, pisp.x );
 	theta = FMOD360(CART_ANGLE(DEGREES(theta)));
 	dd_absorb_header_info(dgi);
+	/* reading the header may have replaced the table */
+	rat = dgi->source_rat;
+	entry1 = dd_return_rotang1( rat );
 	dgi_buf_rewind(dgi);
 	kk = dd_rotang_seek(rat, (float)theta);
 #ifdef SOLOIV_IO_BACKEND_RADX

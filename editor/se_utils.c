@@ -214,7 +214,7 @@ int se_absorb_strings(char *path_name, struct solo_str_mgmt **top_ssm)
     struct solo_str_mgmt *ssm;
     FILE *stream;
 
-
+    str[sizeof(str) -1] = '\0';	/* fgetz does not terminate a full buffer */
     if(!(stream = fopen(path_name, "r"))) {
 	uii_printf("Unable to open %s", path_name);
 	return(-1);
@@ -224,7 +224,7 @@ int se_absorb_strings(char *path_name, struct solo_str_mgmt **top_ssm)
     /* read in the new strings
      */
     for(nn=0;; nn++) {
-	if(!(a = fgetz(str, (int)88, stream))) {
+	if(!(a = fgetz(str, (int)sizeof(str) -1, stream))) {
 	    break;
 	}
 	ssm = se_pop_spair_string();
@@ -399,6 +399,7 @@ fgetz(char *aa, int nn, FILE *stream)
 	ii = fgetc(stream);
 	if(ii == EOF) {
 	    if(!jj) return(NULL);
+	    *c = '\0';
 	    return(aa);
 	}
 	if(ii == '\n') {	/* don't include the \n */
@@ -1065,7 +1066,8 @@ struct solo_edit_stuff *return_sed_stuff(void)
 	ucm = malloc_cmd_mgmt();
 
 	ucm->keyword = "new-histogram-file";
-	ucm->cmd_proc = se_xy_stuff;
+	ucm->cmd_proc = se_histog_setup;
+	ucm->one_time_only = YES;
 	ucm_prev->next = ucm;
 	ucm_prev = ucm;
 

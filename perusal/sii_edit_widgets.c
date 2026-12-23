@@ -1202,9 +1202,11 @@ void edit_file_text_event_cb (GtkGestureClick *gesture, int n_press,
     strcpy (str, edd->orig_txt[EDIT_BND_DIR]->str);
     strcat (str, "/");
     strcat (str, line);
+    size = 0;
     buf = absorb_zmap_bnd (str, 0, &size);
     if (buf) {
-      se_unpack_bnd_buf( buf, size );
+      if (size > 0)
+	{ se_unpack_bnd_buf( buf, size ); }
       free( buf );
     }
   }

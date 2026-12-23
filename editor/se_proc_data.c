@@ -1006,7 +1006,8 @@ int se_process_data(int arg, struct ui_command *cmds, int time_series, int autom
      */
     {
        static const char *no_effect[] =
-	 { "min-bad-count", "min-notch-shear", "notch-max", NULL };
+	 { "min-bad-count", "min-notch-shear", "notch-max",
+	   "omit-source-file-info", NULL };
        struct ui_cmd_mgmt *lists[2];
        int counts[2], ll, kk;
        GString *notes = g_string_new ("");
@@ -1031,6 +1032,7 @@ int se_process_data(int arg, struct ui_command *cmds, int time_series, int autom
     }
 
     if(!fer_count) {
+	se_edit_summary();	/* what save-commands writes */
 	se_perform_cmds (seds->first_oto_cmd, seds->num_once_cmds);
 	g_string_append (gs_complaints
 			 , "No for-each-ray commands: settings applied, "

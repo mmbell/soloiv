@@ -1207,11 +1207,6 @@ int se_xy_stuff(int arg, struct ui_command *cmds)
     DD_TIME dts;
 
     seds = return_sed_stuff();
-
-    /* new-histogram-file is registered to this routine; it has no arguments */
-    if(strncmp(cmds->uc_text, "new-histogram-file", 11) == 0) {
-	return(seds->finish_up ? 1 : se_histog_setup(arg, cmds));
-    }
     if(!x_y_streams)
 	x_y_streams = g_hash_table_new(g_direct_hash, g_direct_equal);
     x_y_stream = (FILE *)g_hash_table_lookup(x_y_streams, cmds);

@@ -32,17 +32,6 @@
 #define FILE_ "cfrad2.20140703_215739.317_to_20140703_215757.406_KLTX_SUR.nc"
 #define WIN 4
 
-#if defined(__SANITIZE_ADDRESS__)
-#define UNDER_ASAN 1
-#elif defined(__has_feature)
-#if __has_feature(address_sanitizer)
-#define UNDER_ASAN 1
-#endif
-#endif
-#ifndef UNDER_ASAN
-#define UNDER_ASAN 0
-#endif
-
 static int n_fail;
 static struct dd_general_info *dgi;
 static struct solo_edit_stuff *seds;
@@ -375,11 +364,7 @@ static void case_map_boundary(void)
                                radar->longitude + km[i][0] / klon);
     g_file_set_contents(path, f->str, -1, NULL);
     cmd = g_strdup_printf("map-boundary %s", path);
-    /* KNOWN BUG, not in this test's files: absorb_zmap_bnd (se_bnd.c) sets
-     * struct boundary_header's `long sizeof_struct`, but se_unpack_bnd_buf
-     * reads the record size as the 32 bits after the name, finds 0 and loops
-     * for ever.  Set MAP_BOUNDARY_POINTS to run this part once it is fixed. */
-    if (g_getenv("MAP_BOUNDARY_POINTS")) {
+    {
         once(cmd);
         CHECK(sebs->first_boundary->num_points == 4, "%d points",
               sebs->first_boundary->num_points);
@@ -462,14 +447,6 @@ static void case_sites(void)
     once("select-site-list net");
     CHECK(seds->curr_zmap_list == seds->top_zmap_list, "list not selected");
 
-    /* KNOWN BUG, not in this test's files: list_zmap_values (se_bnd.c) keeps
-     * dgi->source_rat across dd_absorb_header_info, which frees it, so
-     * AddressSanitizer stops any show-site-values with a site list. */
-    if (UNDER_ASAN) {
-        g_free(path);
-        g_free(dir);
-        return;
-    }
     cmd = g_strdup_printf("histogram-directory %s\nhistogram-comment sites\n"
                           "histogram-flush", dir);
     once("new-histogram-file");
