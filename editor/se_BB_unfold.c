@@ -46,7 +46,8 @@ int alt_gecho(DGI_PTR dgi, double min_grad, int *zmax_cell)
     gs = dds->celvc->dist_cells[1] - dds->celvc->dist_cells[0];
     ss = (short *)dds->qdat_ptrs[pn];
     nn = dgi->dds->celvc->number_cells;
-    scaled30 = (int)(dgi->dds->parm[pn]->parameter_scale * 30.);
+    scaled30 = DD_SCALE(30., dgi->dds->parm[pn]->parameter_scale
+			, dgi->dds->parm[pn]->parameter_bias);
     smin_grad = min_grad *dgi->dds->parm[pn]->parameter_scale * gs * 2.;
     rot_angle = dds->asib->rotation_angle + dds->asib->roll +
       dds->cfac->rot_angle_corr;
@@ -101,7 +102,7 @@ int se_ac_surface_tweak(int arg, struct ui_command *cmds)
      */
     struct ui_command *cmdq=cmds+1; /* point to the first argument */
     int ii, nc, nn, mark, navg, first_cell=YES, pn, sn;
-    int g1, g2, gx, gate_shift, surface_only = NO, only_2_trip = NO;
+    int g1 = -1, g2, gx, gate_shift, surface_only = NO, only_2_trip = NO;
     int no_footprint = NO, zmax_cell, alt_gecho_flag = NO, alt_g1;
     char *name, *aa;
     short *ss, *tt, *zz, *bnd, v0, v4, vx, bad;
@@ -191,6 +192,9 @@ int se_ac_surface_tweak(int arg, struct ui_command *cmds)
     if( elev > elev_limit)
 	  return(1);
 
+    if( only_2_trip && g1 < 0)	/* no second trip surface echo in this ray */
+	  return(1);
+
     if( !only_2_trip ) {
         earthr = dd_earthr(dd_latitude(dgi));
 	elev -= half_vbw;
@@ -215,8 +219,9 @@ int se_ac_surface_tweak(int arg, struct ui_command *cmds)
     }
 
     if((pn = dd_find_field(dgi, name)) < 0) {	
-	uii_printf("Source parameter %s not found for surface removal\n"
-		  , name);
+	g_string_append_printf
+	  (gs_complaints, "Source parameter %s not found for surface removal\n"
+	   , name);
 	seds->punt = YES;
 	return(-1);
     }
@@ -246,12 +251,12 @@ se_BB_ac_unfold (	/* #BB-unfolding# */
      */
     struct ui_command *cmdq=cmds+1; /* point to the first argument */
     int ii, nc, nn, mark, navg, first_cell=YES, pn, sn;
-    int scaled_nyqv, scaled_nyqi, fold_count;
+    int fold_count, v0, vx;
     char *aa, *name;
-    short *ss, *tt, *zz, *bnd, v0, v4, vx, bad;
-    static short last_good_v0;
+    short *ss, *tt, *zz, *bnd, bad;
+    static int last_good_v0[MAX_PARMS]; /* one for each field */
     float nyqv, scale, bias, rcp_qsize, rcp_nyqi;
-    double u, v, w, insitu_wind, folds;
+    double u, v, w, insitu_wind, folds, scaled_nyqi;
     double dazm, dele;
     static struct running_avg_que *raq0, *raq1;
     struct que_val *qv0, *qv1;
@@ -281,7 +286,8 @@ se_BB_ac_unfold (	/* #BB-unfolding# */
 # else
     if((pn = dd_find_field(dgi, name)) < 0) {
 # endif
-	uii_printf("Source parameter %s not found for copy\n", name);
+	g_string_append_printf
+	  (gs_complaints, "Source parameter %s not found for BB-unfolding\n", name);
 	seds->punt = YES;
 	return(-1);
     }
@@ -297,9 +303,21 @@ se_BB_ac_unfold (	/* #BB-unfolding# */
     bias = dds->parm[pn]->parameter_bias;
     nyqv = seds->nyquist_velocity ? seds->nyquist_velocity
 	  : dds->radd->eff_unamb_vel;
-    scaled_nyqv = DD_SCALE(nyqv, scale, bias);
-    scaled_nyqi = 2*scaled_nyqv;
-    rcp_nyqi = 1./((float)scaled_nyqi);
+    if(!(nyqv > 0) || seds->BB_avg_count < 1) {
+	if(!(nyqv > 0))
+	  g_string_append_printf
+	    (gs_complaints, "BB-unfolding: no Nyquist velocity in %s; "
+	     "use nyquist-velocity\n", dgi->sweep_file_name);
+	else
+	  g_string_append_printf
+	    (gs_complaints, "BB-gates-averaged must be at least 1 gate, "
+	     "not %d\n", seds->BB_avg_count);
+	seds->punt = YES;
+	return(-1);
+    }
+    /* an increment, so the bias does not apply */
+    scaled_nyqi = 2. * nyqv * scale;
+    rcp_nyqi = 1./scaled_nyqi;
 
     if(seds->process_ray_count == 1) {
 	/*
@@ -316,12 +334,12 @@ se_BB_ac_unfold (	/* #BB-unfolding# */
     if(seds->BB_init_on == BB_USE_FGG) { /* initialize of the first good gate
 					  * in the sweep */
 	if(seds->sweep_ray_count == 1)
-	      v0 = last_good_v0 = bad;
+	      v0 = last_good_v0[pn] = bad;
 	else
-	      v0 = last_good_v0;
+	      v0 = last_good_v0[pn];
 
 	if(v0 == bad) {		/* find first good gate */
-	    for(; *tt == bad && tt < zz; tt++);
+	    for(; tt < zz && *tt == bad; tt++);
 	    if(tt == zz) return(1);
 	    v0 = *tt;
 	}
@@ -361,8 +379,7 @@ se_BB_ac_unfold (	/* #BB-unfolding# */
 	for(; ss < zz && (!(*bnd) || *ss == bad); ss++,bnd++);
 	if(ss == zz) break;
 	vx = *ss;
-	v4 = raq0->sum * rcp_qsize;
-	folds = (v4 -vx) * rcp_nyqi;
+	folds = (raq0->sum * rcp_qsize -vx) * rcp_nyqi;
 	fold_count = folds = folds < 0 ? folds -0.5 : folds +0.5;
 
 	if(fold_count) {
@@ -373,7 +390,12 @@ se_BB_ac_unfold (	/* #BB-unfolding# */
 	    else if((nn=fold_count +seds->BB_max_neg_folds) < 0) 
 		  fold_count -= nn;
 	}
-	vx += fold_count*scaled_nyqi;
+	vx = DD_SCALE(fold_count, scaled_nyqi, vx);
+	if(vx > 32767 || vx < -32767) { /* does not fit this field */
+	    *ss++ = bad;
+	    bnd++;
+	    continue;
+	}
 
 	raq0->sum -= qv0->val;
 	raq0->sum += vx;
@@ -385,7 +407,7 @@ se_BB_ac_unfold (	/* #BB-unfolding# */
 
 	if(first_cell) {
 	    first_cell = NO;
-	    last_good_v0 = vx;
+	    last_good_v0[pn] = vx;
 	}
     }
     return(1);
@@ -420,10 +442,10 @@ int se_BB_setup(int arg, struct ui_command *cmds)
 	seds->BB_avg_count = cmdq->uc_v.us_v_int;
     }
     else if(strncmp(cmds->uc_text, "BB-max-pos-folds", 11) == 0) {
-	seds->BB_max_pos_folds = cmdq->uc_v.us_v_int;
+	seds->BB_max_pos_folds = labs(cmdq->uc_v.us_v_int);
     }
     else if(strncmp(cmds->uc_text, "BB-max-neg-folds", 11) == 0) {
-	seds->BB_max_neg_folds = cmdq->uc_v.us_v_int;
+	seds->BB_max_neg_folds = labs(cmdq->uc_v.us_v_int);
     }
     else if(strncmp(cmds->uc_text, "BB-use-first-good-gate", 9) == 0) {
 	seds->BB_init_on = BB_USE_FGG;
@@ -447,11 +469,10 @@ int se_remove_ac_motion(int arg, struct ui_command *cmds) /* #remove-aircraft-mo
      */
     struct ui_command *cmdq=cmds+1; /* point to the first argument */
     int ii, nc, nn, mark, pn, sn;
-    int scaled_nyqv, scaled_nyqi, fold_count, scaled_ac_vel, adjust;
     char *name;
-    short *ss, *tt, *zz, *bnd, vx, bad;
-    float nyqv, scale, bias, rcp_nyqi, ac_vel;
-    double d;
+    short *ss, *tt, *zz, *bnd, bad;
+    float nyqv, scale, bias, ac_vel;
+    double d, scaled_nyqv, scaled_nyqi, adjust;
     struct dd_general_info *dgi;
     struct dds_structs *dds;
     struct solo_edit_stuff *seds;
@@ -470,7 +491,8 @@ int se_remove_ac_motion(int arg, struct ui_command *cmds) /* #remove-aircraft-mo
     dds = dgi->dds;
 
     if((pn = dd_find_field(dgi, name)) < 0) {	
-	uii_printf("Source parameter %s not found for copy\n", name);
+	g_string_append_printf
+	  (gs_complaints, "Source parameter %s not found for remove-aircraft-motion\n", name);
 	seds->punt = YES;
 	return(-1);
     }
@@ -491,23 +513,31 @@ int se_remove_ac_motion(int arg, struct ui_command *cmds) /* #remove-aircraft-mo
     nyqv = seds->nyquist_velocity ? seds->nyquist_velocity
 	  : dds->radd->eff_unamb_vel;
 # endif
-    scaled_nyqv = DD_SCALE(nyqv, scale, bias);
+    if(!(nyqv > 0)) {
+	g_string_append_printf
+	  (gs_complaints, "remove-aircraft-motion: no Nyquist velocity in %s; "
+	   "use nyquist-velocity\n", dgi->sweep_file_name);
+	seds->punt = YES;
+	return(-1);
+    }
+    /* velocities without the bias, so that the folding is around 0 m/s */
+    scaled_nyqv = nyqv * fabs(scale);
     scaled_nyqi = 2*scaled_nyqv;
-    scaled_ac_vel = DD_SCALE(ac_vel, scale, bias);
-    adjust = scaled_ac_vel % scaled_nyqi;
+    adjust = fmod(ac_vel * scale, scaled_nyqi);
 
-    if(abs(adjust) > scaled_nyqv) {
+    if(fabs(adjust) > scaled_nyqv) {
 	adjust = adjust > 0 ? adjust-scaled_nyqi : adjust+scaled_nyqi;
     }
 
     for(; ss < zz; ss++,bnd++) {
 	if(!(*bnd) || *ss == bad)
 	      continue;
-	vx = *ss +adjust;
-	if(abs(vx) > scaled_nyqv) {
-	    vx = vx > 0 ? vx-scaled_nyqi : vx+scaled_nyqi;
+	d = *ss -bias +adjust;
+	if(fabs(d) > scaled_nyqv) {
+	    d = d > 0 ? d-scaled_nyqi : d+scaled_nyqi;
 	}
-	*ss = vx;
+	d = DD_SCALE(d, 1., bias);
+	*ss = d > 32767. || d < -32767. ? bad : d;
     }
     return(1);
 }
@@ -519,11 +549,10 @@ int se_remove_storm_motion(int arg, struct ui_command *cmds) /* #remove-storm-mo
      */
     struct ui_command *cmdq=cmds+1; /* point to the first argument */
     int ii, nc, nn, mark, pn, sn;
-    int scaled_vel;
     char *name;
-    short *ss, *tt, *zz, *bnd, vx, bad;
-    float speed, wind, scale, bias;
-    double d, az, cosEl, rcp_cosEl, theta, cosTheta, adjust, scaled_adjust;
+    short *ss, *tt, *zz, *bnd, bad;
+    float speed, wind, scale;
+    double d, az, cosEl, theta, adjust, scaled_adjust;
     struct dd_general_info *dgi;
     struct dds_structs *dds;
     struct solo_edit_stuff *seds;
@@ -542,7 +571,8 @@ int se_remove_storm_motion(int arg, struct ui_command *cmds) /* #remove-storm-mo
     dds = dgi->dds;
 
     if((pn = dd_find_field(dgi, name)) < 0) {	
-	uii_printf("Source parameter %s not found for copy\n", name);
+	g_string_append_printf
+	  (gs_complaints, "Source parameter %s not found for remove-storm-motion\n", name);
 	seds->punt = YES;
 	return(-1);
     }
@@ -554,17 +584,17 @@ int se_remove_storm_motion(int arg, struct ui_command *cmds) /* #remove-storm-mo
     wind = (cmdq++)->uc_v.us_v_float; /* angle */
     speed = (cmdq++)->uc_v.us_v_float;
     wind = FMOD360 (wind +180.); /* change to wind vector */
-    az = dd_rotation_angle (dgi);
+    /* the azimuth of the beam; the rotation angle is only the same thing for
+     * scans about a vertical axis
+     */
+    az = dd_azimuth_angle (dgi);
     cosEl = cos (RADIANS (dd_elevation_angle (dgi)));
-    if (fabs (cosEl) < .0001)
-      { return (1); }
-    rcp_cosEl = 1./cosEl;
     theta = d_angdiff (az, wind); /* clockwise from az to wind */
-    adjust = cos (RADIANS (theta)) * speed;
+    /* component of the (horizontal) storm motion along the beam */
+    adjust = cos (RADIANS (theta)) * cosEl * speed;
 
     scale = dds->parm[pn]->parameter_scale;
-    bias = dds->parm[pn]->parameter_bias;
-    scaled_adjust = DD_SCALE(adjust, scale, bias);
+    scaled_adjust = adjust * scale; /* an increment: no bias */
     bad = dds->parm[pn]->bad_data;
     nc = dgi->clip_gate +1;
     zz = ss +nc;
@@ -572,8 +602,8 @@ int se_remove_storm_motion(int arg, struct ui_command *cmds) /* #remove-storm-mo
     for(; ss < zz; ss++,bnd++) {
 	if(!(*bnd) || *ss == bad)
 	      continue;
-	d = (*ss * cosEl -scaled_adjust) * rcp_cosEl;
-	*ss = (short)d;
+	d = floor(*ss -scaled_adjust +.5);
+	*ss = d > 32767. || d < -32767. ? bad : d;
     }
     return(1);
 }
