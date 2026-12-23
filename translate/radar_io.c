@@ -32,6 +32,8 @@
 #define RIO_DM_RHI 3
 #define RIO_DM_VER 4
 #define RIO_DM_TAR 5
+#define RIO_DM_MAN 6
+#define RIO_DM_IDL 7
 #define RIO_DM_SUR 8
 
 /* Radx::PrimaryAxis_t values (axis of antenna rotation). The vertical axes
@@ -69,9 +71,15 @@ struct rio_state {
    * name is malloc'd, any length, NULL for an unused slot). */
   char    src_key[MAX_PARMS][12];
   char   *src_name[MAX_PARMS];
+  /* The scale and bias each source slot was given at header read. The gate
+   * data is quantized with these on every ray, whatever an edit has made of
+   * parm[] since (rescale-field). */
+  float   src_scale[MAX_PARMS], src_bias[MAX_PARMS];
   /* Fields rio_write_ray had to re-pack (an edited value did not fit their
    * native integer packing), for the notice rio_write_sweep_end posts. */
   char    repacked[256];
+  int     hdr_edits;        /* RIO_HDR_* values edited in the dgi           */
+  int     hdr_lost;         /* ... of those, the ones the file cannot store */
 };
 
 /* What the last rio_write_sweep_end has to tell the user (see radar_io.h). */
@@ -217,6 +225,23 @@ static int rio_dorade_scan_mode(int radx_mode)
     case 15: return RIO_DM_PPI;   /* MANUAL_PPI */
     case 16: return RIO_DM_RHI;   /* MANUAL_RHI */
     default: return RIO_DM_PPI;
+  }
+}
+
+/* DORADE scan_mode -> Radx::SweepMode_t (inverse of rio_dorade_scan_mode). */
+static int rio_radx_scan_mode(int dorade_mode)
+{
+  switch (dorade_mode) {
+    case RIO_DM_CAL: return 0;    /* CALIBRATION */
+    case RIO_DM_PPI: return 1;    /* SECTOR */
+    case RIO_DM_COP: return 2;    /* COPLANE */
+    case RIO_DM_RHI: return 3;    /* RHI */
+    case RIO_DM_VER: return 4;    /* VERTICAL_POINTING */
+    case RIO_DM_TAR: return 12;   /* POINTING */
+    case RIO_DM_MAN: return 15;   /* MANUAL_PPI */
+    case RIO_DM_IDL: return 7;    /* IDLE */
+    case RIO_DM_SUR: return 8;    /* AZIMUTH_SURVEILLANCE */
+    default:         return -1;
   }
 }
 
@@ -451,6 +476,7 @@ int rio_read_header(struct dd_general_info *dgi)
   }
   st->dirty = 0;
   st->repacked[0] = '\0';
+  st->hdr_edits = st->hdr_lost = 0;
   if (!st->vol) {
     st->vol = rio_vol_open(path);
     if (!st->vol) {
@@ -513,8 +539,11 @@ int rio_read_header(struct dd_general_info *dgi)
   dds->radd->radar_latitude = (float) radar.lat_deg;
   dds->radd->radar_longitude = (float) radar.lon_deg;
   dds->radd->radar_altitude = (float) radar.alt_km;
-  dds->radd->eff_unamb_vel = (float) radar.nyquist_mps;
-  dds->radd->eff_unamb_range = (float) radar.unambig_range_km;
+  /* this sweep's own values: the sweeps of a volume can differ */
+  dds->radd->eff_unamb_vel = (float) ray0.nyquist_mps;
+  dds->radd->eff_unamb_range = (float) ray0.unambig_range_km;
+  dds->radd->interpulse_per1 = (float) ray0.ipp1_ms;
+  dds->radd->interpulse_per2 = (float) ray0.ipp2_ms;
   dds->radd->horz_beam_width = rio_or(radar.beam_width_h_deg, 0.f);
   dds->radd->vert_beam_width = rio_or(radar.beam_width_v_deg, 0.f);
   dds->radd->data_compress = 0;
@@ -555,7 +584,8 @@ int rio_read_header(struct dd_general_info *dgi)
     dds->asib->latitude = (float) radar.lat_deg;
     dds->asib->longitude = (float) radar.lon_deg;
     dds->asib->altitude_msl = (float) radar.alt_km;
-    dds->asib->altitude_agl = (float) radar.alt_km;
+    dds->asib->altitude_agl =
+      (float) (radar.agl_km > 0 ? radar.agl_km : radar.alt_km);
   }
 
   /* ---- cell vector (range geometry) ---- */
@@ -646,12 +676,14 @@ int rio_read_header(struct dd_general_info *dgi)
     parm->binary_format = DD_16_BITS;
     parm->parameter_scale = scale;
     parm->parameter_bias = bias;
+    st->src_scale[pn] = scale;
+    st->src_bias[pn] = bias;
     parm->bad_data = DELETE_FLAG;            /* -32768 */
     parm->offset_to_data = 0;
     parm->number_cells = ray0.n_gates;
     parm->meters_to_first_cell = (float) (ray0.start_range_km * 1000.0);
     parm->meters_between_cells = (float) (ray0.gate_spacing_km * 1000.0);
-    parm->eff_unamb_vel = (float) radar.nyquist_mps;
+    parm->eff_unamb_vel = (float) ray0.nyquist_mps;
 
     dds->field_present[pn] = YES;
     dds->number_cells[pn] = ray0.n_gates;
@@ -719,10 +751,15 @@ int rio_read_ray(struct dd_general_info *dgi)
     const float *data = NULL;
     int ng = 0;
     float missing = 0.0f;
-    double scale = parm->parameter_scale;
-    double bias = parm->parameter_bias;
+    double scale, bias;
 
     if (!qq) continue;
+    /* An edit may have rescaled the field on the previous ray: every ray
+     * starts out as the header read left it. */
+    parm->parameter_scale = st->src_scale[pn];
+    parm->parameter_bias = st->src_bias[pn];
+    scale = parm->parameter_scale;
+    bias = parm->parameter_bias;
 
     if (rio_vol_ray_field_fl32(st->vol, rayIdx, pn, &data, &ng, &missing)
         != 0) {
@@ -818,6 +855,97 @@ int rio_is_managed(struct dd_general_info *dgi)
   return dgi->source_fmt == CFRADIAL_FMT;
 }
 
+void rio_mark_header_edit(struct dd_general_info *dgi, int what)
+{
+  struct rio_state *st;
+  if (!rio_is_managed(dgi) || !(st = rio_get_state(dgi))) return;
+  st->hdr_edits |= what;
+}
+
+/* Put the edited header values on volume ray rayIdx. */
+static int rio_write_header_edits(struct dd_general_info *dgi,
+                                  struct rio_state *st, int rayIdx)
+{
+  DDS_PTR dds = dgi->dds;
+  struct cell_d *celv = dds->celv;
+  int what = st->hdr_edits, nc = celv->number_cells, lost;
+  RioHeader h;
+
+  memset(&h, 0, sizeof(h));
+  h.nyquist_mps = dds->radd->eff_unamb_vel;
+  h.fixed_angle = dds->swib->fixed_angle;
+  h.start_range_km = celv->dist_cells[0] / 1000.0;
+  /* over the whole ray: the difference of two float ranges is coarse */
+  h.gate_spacing_km = nc > 1
+    ? ((double) celv->dist_cells[nc-1] - celv->dist_cells[0])
+      / (nc - 1) / 1000.0
+    : 0.0;
+  if (nc < 2 && (what & RIO_HDR_SPACING)) {
+    st->hdr_lost |= RIO_HDR_SPACING;
+    what &= ~RIO_HDR_SPACING;
+  }
+  h.lat_deg = dds->asib->latitude;
+  h.lon_deg = dds->asib->longitude;
+  h.alt_km = dds->asib->altitude_msl;
+  h.agl_km = dds->asib->altitude_agl;
+  h.ipp1_ms = dds->radd->interpulse_per1;
+  h.ipp2_ms = dds->radd->interpulse_per2;
+  h.tilt = dds->asib->tilt;
+  h.rotation = dds->asib->rotation_angle;
+  h.el_deg = dds->ryib->elevation;
+  h.az_deg = dds->ryib->azimuth;
+  if (what & RIO_HDR_SCAN_MODE) {
+    /* A platform scanning about its own axis is AIR whatever the sweep mode
+     * says, and nothing else is (see rio_read_header). */
+    int air = rio_is_airborne(rio_dorade_radar_type(st->radar.platform_type))
+      && !RIO_AXIS_IS_VERTICAL(st->radar.primary_axis);
+    h.sweep_mode = rio_radx_scan_mode(dds->radd->scan_mode);
+    if (air || h.sweep_mode < 0) {
+      if (!(air && dds->radd->scan_mode == AIR))
+        st->hdr_lost |= RIO_HDR_SCAN_MODE;
+      what &= ~RIO_HDR_SCAN_MODE;
+    }
+  }
+  lost = rio_vol_put_header(st->vol, rayIdx, st->swp_index, what, &h);
+  if (lost < 0) return -1;
+  st->hdr_lost |= lost;
+  return 0;
+}
+
+/* Add to rio_notice the header values the file has no place for, and the
+ * ones it keeps once for all of its sweeps. */
+static void rio_header_notice(struct rio_state *st, const char *base,
+                              int nsweeps, int has_georef)
+{
+  static const struct { int bit; const char *name; } names[] = {
+    { RIO_HDR_SPACING, "cell-spacing" }, { RIO_HDR_AGL, "agl-altitude" },
+    { RIO_HDR_SCAN_MODE, "scan-mode" }, { RIO_HDR_IPP2, "ipp2" },
+    { RIO_HDR_TILT, "tilt-angle" }, { RIO_HDR_ROTATION, "rotation-angle" },
+  };
+  char list[128] = "";
+  size_t i, l;
+
+  for (i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+    if (!(st->hdr_lost & names[i].bit)) continue;
+    l = strlen(list);
+    snprintf(list + l, sizeof(list) - l, "%s%s", l ? ", " : "",
+             names[i].name);
+  }
+  l = strlen(rio_notice);
+  if (list[0]) {
+    snprintf(rio_notice + l, sizeof(rio_notice) - l,
+             "%s%s: header-value NOT saved for %s: this file has no place"
+             " for the new value", l ? "\n" : "", base, list);
+    l = strlen(rio_notice);
+  }
+  if (nsweeps > 1 && !has_georef &&
+      (st->hdr_edits & (RIO_HDR_LAT | RIO_HDR_LON | RIO_HDR_ALT |
+                        RIO_HDR_AGL)))
+    snprintf(rio_notice + l, sizeof(rio_notice) - l,
+             "%s%s: the radar location is stored once for the volume; the new"
+             " value applies to all %d sweeps", l ? "\n" : "", base, nsweeps);
+}
+
 /* Write the edited ray back into the source vol (see radar_io.h). */
 int rio_write_ray(struct dd_general_info *dgi)
 {
@@ -834,7 +962,12 @@ int rio_write_ray(struct dd_general_info *dgi)
   rayIdx = st->sweep_start_ray + st->cursor - 1;
   memset(wrote, 0, sizeof(wrote));
 
-  for (pn = 0; pn < dgi->num_parms && pn < MAX_PARMS; pn++) {
+  if (st->hdr_edits && rio_write_header_edits(dgi, st, rayIdx) < 0)
+    ok = 0;
+
+  /* every slot: num_parms counts the present fields, so with one ignored it
+   * can stop short of the last */
+  for (pn = 0; pn < MAX_PARMS; pn++) {
     struct parameter_d *parm = dds->parm[pn];
     char key[12], units[12];
     const char *name;
@@ -877,7 +1010,8 @@ int rio_write_sweep_end(struct dd_general_info *dgi)
   char path[1024];
   const char *base;
   size_t dl;
-  int rc;
+  int rc, nsweeps, has_georef = 0;
+  RioRay ray;
 
   rio_notice[0] = '\0';
   rio_error[0] = '\0';
@@ -891,6 +1025,11 @@ int rio_write_sweep_end(struct dd_general_info *dgi)
              dgi->directory_name[dl - 1] == '/' ? "" : "/", base);
   else
     snprintf(path, sizeof(path), "%s", st->path);
+
+  /* asked now: writing uses up the vol */
+  nsweeps = rio_vol_nsweeps(st->vol);
+  if (rio_vol_ray(st->vol, st->sweep_start_ray, &ray) == 0)
+    has_georef = ray.has_georef;
 
   if (access(path, F_OK) == 0 && access(path, W_OK) != 0) {
     /* The Radx writers write a temp file and rename it over the target,
@@ -914,7 +1053,10 @@ int rio_write_sweep_end(struct dd_general_info *dgi)
     snprintf(rio_notice, sizeof(rio_notice),
              "%s: edited values of %s did not fit the field's packing in the"
              " file; it was rewritten as floating point", base, st->repacked);
+  if (rc == 0 && st->hdr_edits)
+    rio_header_notice(st, base, nsweeps, has_georef);
   st->repacked[0] = '\0';
+  st->hdr_edits = st->hdr_lost = 0;
   /* The written vol is no longer usable (and, if the write failed, no longer
    * what is on disk): always re-read from disk next time. */
   rio_invalidate_read(dgi);
