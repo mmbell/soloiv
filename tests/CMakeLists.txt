@@ -326,6 +326,18 @@ if(SOLOIV_IO_BACKEND STREQUAL "radx")
     set_tests_properties(test_cmd_no_template PROPERTIES
         WORKING_DIRECTORY ${FIXTURES})
 
+    # Command audit: the parser's table, templates and help examples, then
+    # every command's effect against an oracle, one test per handler group.
+    foreach(t test_cmd_keywords_parse test_cmds_arith_flags
+              test_cmds_copy_threshold test_cmds_header_value
+              test_cmds_filters test_cmds_velocity test_cmds_boundary
+              test_cmds_histogram test_cmds_files)
+        if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/${t}.c)
+            soloiv_add_test(${t})
+            set_tests_properties(${t} PROPERTIES WORKING_DIRECTORY ${FIXTURES})
+        endif()
+    endforeach()
+
     # An Examine edit must survive Apply Edits. The commit rewrote the sweep
     # file in place but the refresh re-read it through the stale rio cache,
     # so the deleted points came back.

@@ -52,7 +52,7 @@ static struct solo_frame_state_files *sfsf=NULL;
 
 
 static char * syn_sugar =
-" to of in with from by put-in is scale bias when and gates on km. degrees deg. deg mps m. low high increment around milliseconds meters-per-second";
+" to of in with from by put-in is scale bias when and gates on km. degrees deg. deg mps m. low high increment around milliseconds meters meters-per-second ";
 
 
 /* c------------------------------------------------------------------------ */
@@ -1962,12 +1962,12 @@ void se_all_input_commands(struct solo_list_mgmt *which)
 {
    char *a, str[SE_MAX_STRING];
    
-   a = "first-sweep date-time";
+   a = "first-sweep <date-time>";
    solo_add_list_entry(which, a, strlen(a));
    a = "generate-sweep-list for radar-name";
    solo_add_list_entry(which, a, strlen(a));
    
-   a = "last-sweep date-time";
+   a = "last-sweep <date-time>";
    solo_add_list_entry(which, a, strlen(a));
    
    a = "new-version";
@@ -1979,7 +1979,7 @@ void se_all_input_commands(struct solo_list_mgmt *which)
    a = "source-version-number is version-indicator";
    solo_add_list_entry(which, a, strlen(a));
    
-   a = "sweep-directory is directory-name";
+   a = "sweep-directory is <directory-name>";
    solo_add_list_entry(which, a, strlen(a));
    
 }

@@ -137,7 +137,7 @@ static const gchar * edit_bnds[] = {
 
 static const gchar * help_messages[] = {
 "overview",
-"BB-ac-unfolding",
+"BB-unfolding",
 "absolute-value",
 "and-bad-flags",
 "assert-bad-flags",
@@ -147,7 +147,6 @@ static const gchar * help_messages[] = {
 "copy",
 "copy-bad-flags",
 "despeckle",
-"do-defreckling",
 "do-histogram",
 "duplicate",
 "establish-and-reset",
@@ -166,7 +165,7 @@ static const gchar * help_messages[] = {
 "radial-shear",
 "remove-aircraft-motion",
 "remove-ring",
-"remove-stomr-motion",
+"remove-storm-motion",
 "remove-surface",
 "rewrite",
 "set-bad-flags",
@@ -187,10 +186,10 @@ static const gchar * canned_command_sets[] = {
 "zap-test",
 };
 
-static const gchar * BB_ac_unfolding[] = {
-"!  Help file for the \"BB-ac-unfolding\" command which has the form:",
+static const gchar * BB_unfolding[] = {
+"!  Help file for the \"BB-unfolding\" command which has the form:",
 " ",
-"    BB-ac-unfolding in <field-name>",
+"    BB-unfolding in <field-name>",
 " ",
 "!  Replace angle brackets and argument types with appropriate arguments.",
 "  ",
@@ -199,7 +198,7 @@ static const gchar * BB_ac_unfolding[] = {
 "!  average of a certain number of gates being greater than the",
 "!  Nyquist Velocity. This command is meant for aircraft data.",
 "  ",
-"!  Other \"one-time\" commands that affect BB-ac-unfolding are:",
+"!  Other \"one-time\" commands that affect BB-unfolding are:",
 " ",
 "    BB-gates-averaged is <integer> gates",
 "!  The number of gates in the running average",
@@ -371,26 +370,6 @@ static const gchar * despeckle[] = {
 "!  defines a speckle and <integer> or less gates surrounded",
 "!  by delete flags.",
 "!  This operation removes speckles",
-};
-
-static const gchar * do_defreckling[] = {
-"!  Help file for the \"do-defreckling\" command which has the form:",
-" ",
-"    do-defreckling in <field>",
-" ",
-"!  Replace angle brackets and argument types with appropriate arguments.",
-"!  Other \"one-time\" commands that affect defreckling are:",
-" ",
-"    freckle-average is <integer> gates",
-"!  number of gates in the running average",
-"    freckle-threshold is <real>",
-"!  maximum acceptable shear for determining a freckle",
-" ",
-"!  A point is deleted if the difference between it and the running",
-"!  average is greater than the max shear. We start out averaging",
-"!  n gates ahead but once we have encountered n non-shear points",
-"!  we go to a trailing average. See also",
-"    flag-freckles",
 };
 
 static const gchar * do_histogram[] = {
@@ -658,11 +637,11 @@ static const gchar * one_time[] = {
 " ",
 "    freckle-average is <integer> gates",
 " ",
-"!  used by \"do-defreckling\" to indicate the number of gates to average",
+"!  used by \"flag-freckles\" to indicate the number of gates to average",
 " ",
 "    freckle-threshold is <real>",
 " ",
-"!  used by \"do-defreckling\" to indicate the maximum acceptable shear",
+"!  used by \"flag-freckles\" to indicate the maximum acceptable shear",
 "!  between a gate and the running average",
 " ",
 "    offset-for-radial-shear is <integer> gates",

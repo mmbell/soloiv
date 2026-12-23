@@ -180,3 +180,91 @@ short *edcmd_field_data(struct dd_general_info *dgi, const char *name,
     if (bad) *bad = dgi->dds->parm[fn]->bad_data;
     return (short *)dgi->dds->qdat_ptrs[fn];
 }
+
+/* ---- physical-unit access ---- */
+
+static struct parameter_d *cmd_parm(struct dd_general_info *dgi,
+                                    const char *name, short **data)
+{
+    char buf[16];
+    int fn;
+
+    g_strlcpy(buf, name, sizeof(buf));
+    fn = dd_find_field(dgi, buf);
+    if (fn < 0) g_error("field %s not found", name);
+    *data = (short *)dgi->dds->qdat_ptrs[fn];
+    return dgi->dds->parm[fn];
+}
+
+void edcmd_make_field(struct dd_general_info *dgi, const char *name,
+                      float scale, float bias)
+{
+    char src[16] = "DBZ", dst[16];
+    int fns, fnd;
+    short *data;
+    struct parameter_d *parm;
+
+    g_strlcpy(dst, name, sizeof(dst));
+    g_assert_cmpint(se_establish_field(dgi, src, dst, &fns, &fnd), >=, 0);
+    parm = cmd_parm(dgi, name, &data);
+    parm->parameter_scale = scale;
+    parm->parameter_bias = bias;
+    edcmd_fill(dgi, name, NAN);
+}
+
+void edcmd_set(struct dd_general_info *dgi, const char *name, int gate,
+               double phys)
+{
+    short *data;
+    struct parameter_d *parm = cmd_parm(dgi, name, &data);
+
+    data[gate] = isnan(phys) ? (short)parm->bad_data
+        : (short)lround(phys * parm->parameter_scale + parm->parameter_bias);
+}
+
+void edcmd_fill(struct dd_general_info *dgi, const char *name, double phys)
+{
+    int g, n = edcmd_ngates(dgi);
+    for (g = 0; g < n; g++) edcmd_set(dgi, name, g, phys);
+}
+
+double edcmd_get(struct dd_general_info *dgi, const char *name, int gate)
+{
+    short *data;
+    struct parameter_d *parm = cmd_parm(dgi, name, &data);
+
+    if (data[gate] == (short)parm->bad_data) return NAN;
+    return ((double)data[gate] - parm->parameter_bias)
+        / parm->parameter_scale;
+}
+
+double edcmd_tol(struct dd_general_info *dgi, const char *name)
+{
+    short *data;
+    return 0.51 / fabs(cmd_parm(dgi, name, &data)->parameter_scale);
+}
+
+int edcmd_expect(struct dd_general_info *dgi, const char *what,
+                 const char *name, int gate, double want)
+{
+    double got = edcmd_get(dgi, name, gate);
+
+    if (isnan(want) ? isnan(got)
+        : (!isnan(got) && fabs(got - want) <= edcmd_tol(dgi, name)))
+        return 0;
+    g_printerr("FAIL: %s: %s gate %d is %g, expected %g\n",
+               what, name, gate, got, want);
+    return 1;
+}
+
+void edcmd_set_boundary(int g1, int g2)
+{
+    struct solo_edit_stuff *seds = return_sed_stuff();
+    int g;
+
+    memset(seds->boundary_mask_array, 0,
+           seds->max_gates * sizeof(*seds->boundary_mask_array));
+    for (g = g1; g <= g2; g++) seds->boundary_mask_array[g] = 1;
+    seds->boundary_mask = seds->boundary_mask_array;
+    seds->boundary_exists = seds->use_boundary = YES;
+}

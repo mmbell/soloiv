@@ -162,6 +162,36 @@ static void validation_action(GtkWidget *main_window, gpointer user_data)
         FAIL("(a) the sweep file was rewritten");
     g_free(after);
 
+    /* ---- (e) commands that name other input or output than the edit uses.
+     * The one-time list runs after the sweeps have been chosen, so these
+     * would be ignored and the frame's own sweep edited in place. */
+    {
+        static const char *input[] = {
+            "sweep-directory is /nonexistent/other", "radar-names OTHER",
+            "first-sweep 09/07/22:12:53:00", "last-sweep last", "version 2",
+            "new-version", "no-new-version",
+        };
+        int i;
+        for (i = 0; i < (int)G_N_ELEMENTS(input); i++) {
+            gchar *m;
+            g_free(collect_messages());
+            do_it("assign-value 9 to DBZ", input[i]);
+            test_app_runner_pump(5);
+            m = collect_messages();
+            if (count_substr(m, "is not used in soloiv") != 1)
+                FAIL("(e) \"%s\": no message that it is unused: %s",
+                     input[i], m);
+            g_free(m);
+            if (seds->punt != YES || seds->modified)
+                FAIL("(e) \"%s\" let the edit run", input[i]);
+        }
+        after = NULL;
+        g_assert_true(g_file_get_contents(path, &after, &alen, NULL));
+        if (alen != orig_len || memcmp(after, orig_bytes, alen) != 0)
+            FAIL("(e) the sweep file was rewritten");
+        g_free(after);
+    }
+
     if (n_fail)
         g_error("%d command-box validation failures (see FAIL lines)", n_fail);
 }

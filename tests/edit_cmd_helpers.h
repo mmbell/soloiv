@@ -75,4 +75,31 @@ short edcmd_scale(struct dd_general_info *dgi, const char *name, double phys);
 int edcmd_expected_surface_gate(struct dd_general_info *dgi, double agl_m,
                                 double bw_deg, int gate_shift);
 
+/* ---- physical-unit access, for oracles written in m/s, dBZ, ... --------- */
+
+/* Establish field `name` (copying DBZ's descriptor when it is new), give it
+ * this scale and bias, and fill the current ray with bad flags. Fields made
+ * here disappear with the next edcmd_load_sweep. */
+void edcmd_make_field(struct dd_general_info *dgi, const char *name,
+                      float scale, float bias);
+
+/* Store one gate; NAN stores the field's bad flag. Independent of the
+ * production scaling macros: lround(phys * scale + bias). */
+void edcmd_set(struct dd_general_info *dgi, const char *name, int gate,
+               double phys);
+/* Fill the whole ray / read one gate back (NAN when it is bad). */
+void edcmd_fill(struct dd_general_info *dgi, const char *name, double phys);
+double edcmd_get(struct dd_general_info *dgi, const char *name, int gate);
+/* Half the field's quantum plus a little: the tolerance for edcmd_get. */
+double edcmd_tol(struct dd_general_info *dgi, const char *name);
+
+/* Report a mismatch between gate value and `want` (NAN = bad) as a message
+ * on stderr; returns 0 on match, 1 on mismatch, so callers can count. */
+int edcmd_expect(struct dd_general_info *dgi, const char *what,
+                 const char *name, int gate, double want);
+
+/* Restrict edits to gates [g1, g2] of the current ray, as a boundary would.
+ * edcmd_reset_seds() lifts the restriction. */
+void edcmd_set_boundary(int g1, int g2);
+
 #endif /* EDIT_CMD_HELPERS_H */

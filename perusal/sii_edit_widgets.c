@@ -2273,9 +2273,9 @@ void edit_cmds_help_widget (guint frame_num )
 		      , GINT_TO_POINTER(nn)
 		      );
 
-  nn = sizeof (BB_ac_unfolding)/sizeof (char *);
-  sii_glom_strings (BB_ac_unfolding, nn, gen_gs);
-  put_edit_cmds_help ("BB-ac-unfolding", gen_gs);
+  nn = sizeof (BB_unfolding)/sizeof (char *);
+  sii_glom_strings (BB_unfolding, nn, gen_gs);
+  put_edit_cmds_help ("BB-unfolding", gen_gs);
 
   nn = sizeof (absolute_value)/sizeof (char *);
   sii_glom_strings (absolute_value, nn, gen_gs);
@@ -2313,9 +2313,6 @@ void edit_cmds_help_widget (guint frame_num )
   sii_glom_strings (despeckle, nn, gen_gs);
   put_edit_cmds_help ("despeckle", gen_gs);
 
-  nn = sizeof (do_defreckling)/sizeof (char *);
-  sii_glom_strings (do_defreckling, nn, gen_gs);
-  put_edit_cmds_help ("do-defreckling", gen_gs);
 
   nn = sizeof (do_histogram)/sizeof (char *);
   sii_glom_strings (do_histogram, nn, gen_gs);
@@ -2419,7 +2416,7 @@ void edit_cmds_help_widget (guint frame_num )
 
 
 # ifdef obsolete
-  put_edit_cmds_help ("BB-ac-unfolding", (gpointer)BB_ac_unfolding);
+  put_edit_cmds_help ("BB-unfolding", (gpointer)BB_unfolding);
   put_edit_cmds_help ("absolute-value", (gpointer)absolute_value);
   put_edit_cmds_help ("and-bad-flags", (gpointer)and_bad_flags);
   put_edit_cmds_help ("assert-bad-flags", (gpointer)assert_bad_flags);
@@ -2429,7 +2426,6 @@ void edit_cmds_help_widget (guint frame_num )
   put_edit_cmds_help ("copy", (gpointer)copy_bnd);
   put_edit_cmds_help ("copy-bad-flags", (gpointer)copy_bad_flags);
   put_edit_cmds_help ("despeckle", (gpointer)despeckle);
-  put_edit_cmds_help ("do-defreckling", (gpointer)do_defreckling);
   put_edit_cmds_help ("do-histogram", (gpointer)do_histogram);
   put_edit_cmds_help ("duplicate", (gpointer)duplicate);
   put_edit_cmds_help ("establish-and-reset", (gpointer)establish_and_reset);

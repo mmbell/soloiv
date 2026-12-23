@@ -630,7 +630,8 @@ struct ui_cmd_mgmt *se_malloc_ucm(void)
   struct ui_cmd_mgmt *ucm;
   struct ui_command *cmds;
   int ii, nn;
-  int llen = 128, max_tokens = 66, token_len = 48;
+  int llen = 128, max_tokens = 66;
+  int token_len = 128;	/* a token can be a directory name */
 
   ucm = (struct ui_cmd_mgmt *)malloc (sizeof(struct ui_cmd_mgmt));
   memset (ucm, 0, sizeof(struct ui_cmd_mgmt));
@@ -980,6 +981,18 @@ int se_process_data(int arg, struct ui_command *cmds, int time_series, int autom
 	  g_string_append_printf
 	    (gs_complaints, "%s is a for-each-ray command; "
 	     "put it in the for-each-ray box\n", ucm->keyword);
+	  seds->punt = YES;
+       }
+       /* The one-time commands run after the list of sweeps to edit has
+	* been made, so these cannot change it. Going ahead would edit, in
+	* place, other data than the command names.
+	*/
+       else if (ucm->cmd_proc == se_dir) {
+	  g_string_append_printf
+	    (gs_complaints, "%s is not used in soloiv: the frame and the "
+	     "start and stop times select the sweeps to edit, and the edit "
+	     "is saved in the original file. Remove this line\n"
+	     , ucm->keyword);
 	  seds->punt = YES;
        }
     }
