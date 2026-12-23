@@ -1462,7 +1462,7 @@ void xse_save_bnd (void)
 
     if(!(stream = fopen(str, "w"))) {
 	snprintf(mess, sizeof(mess), "Problem opening %s for writing\n", str);
-	solo_message(mess);
+	solo_message("%s", mess);
 	return;
     }
     /* we are also going to write an ascii file of boundary info
@@ -1471,7 +1471,7 @@ void xse_save_bnd (void)
     strncpy(a, "asb", 3);	/* change the prefix */
     if(!(ASCIIstream = fopen(str, "w"))) {
 	snprintf(mess, sizeof(mess), "Problem opening %s for writing\n", str);
-	solo_message(mess);
+	solo_message("%s", mess);
 	return;
     }
     /* print a header line in the ASCII file
@@ -1494,7 +1494,7 @@ void xse_save_bnd (void)
      */
     if((nn = fwrite(bbuf, sizeof(char), (size_t)size, stream)) < size) {
 	snprintf(mess, sizeof(mess), "Problem writing boundary info: %d\n", nn);
-	solo_message(mess);
+	solo_message("%s", mess);
     }
     if(bnd_loop > 0) {		/* nabbed and saved the prev bnd set
 				 * so clear it out again */
@@ -2052,7 +2052,7 @@ char * absorb_zmap_bnd(char *ifile, int skip, int *nbytes)
 
     if(!(fs = fopen(str, "r"))) {
 	snprintf(mess, sizeof(mess), "Unable to open zmap boundary file %s\n", str);
-	solo_message(mess);
+	solo_message("%s", mess);
 	return(NULL);
     }
 
@@ -2093,7 +2093,7 @@ char * absorb_zmap_bnd(char *ifile, int skip, int *nbytes)
 	    if( !( bbuf = (char *)realloc( bbuf, size ) )) {
 		snprintf(mess, sizeof(mess), "Unable to malloc space for zmap boundary: %d\n"
 		    , point_count );
-		solo_message(mess);
+		solo_message("%s", mess);
 		return(NULL);
 	    }
 	}
@@ -2138,7 +2138,7 @@ int absorb_zmap_pts(struct zmap_points **top, char *ifile)
 
     if(!(fs = fopen(str, "r"))) {
 	snprintf(mess, sizeof(mess), "Unable to open zmap points file %s\n", str);
-	solo_message(mess);
+	solo_message("%s", mess);
 	return(-1);
     }
 
@@ -2240,7 +2240,7 @@ int se_rain_gauge_info(double dlat, double dlon)
   if( !num_hits ) {
     snprintf(mess, sizeof(mess), "No gauges within %.3f of lat: %.4f lon: %.4f\n"
 	     , min_radius, dlat, dlon );
-    solo_message(mess);
+    solo_message("%s", mess);
     return( 0 );
   }
   
@@ -2260,7 +2260,7 @@ int se_rain_gauge_info(double dlat, double dlon)
     zmpc = zzmpc[ii];
     snprintf(mess, sizeof(mess), "%10s rng:%7.2f x:%7.2f y:%7.2f\n"
 	     , zmpc->list_id, zmpc->rng, zmpc->x, zmpc->y );
-    solo_message(mess);
+    solo_message("%s", mess);
   }
   return(num_hits);
 }
@@ -2293,7 +2293,7 @@ int xabsorb_zmap_pts( top, ifile )
 
     if(!(fs = fopen(str, "r"))) {
 	snprintf(mess, sizeof(mess), "Unable to open zmap points file %s\n", str);
-	solo_message(mess);
+	solo_message("%s", mess);
 	return(-1);
     }
 
@@ -2453,7 +2453,7 @@ int list_zmap_values(char *fname, int frame)
 	if( pn < 0 ) {
 	    snprintf(mess, sizeof(mess), "Field: %s cannot be accesses for %s\n"
 		     , fname, zmpc->id );
-	    uii_printf( mess );
+	    uii_printf("%s", mess);
 	    continue;
 	}
 	rng = KM_TO_M( zmpc->rng );

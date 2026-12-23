@@ -2235,13 +2235,21 @@ gboolean sii_batch (gpointer argu)
 
 void uii_printf(char *message, ...)
 {
-    printf("%s", message);
+    va_list args;
+
+    va_start(args, message);
+    vprintf(message, args);
+    va_end(args);
 }
 /* c------------------------------------------------------------------------ */
 
 void solo_message(char *message, ...)
 {
-    printf("%s", message);
+    va_list args;
+
+    va_start(args, message);
+    vprintf(message, args);
+    va_end(args);
 }
 /* c------------------------------------------------------------------------ */
 

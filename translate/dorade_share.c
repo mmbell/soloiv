@@ -1516,7 +1516,7 @@ void slm_dump_list(struct solo_list_mgmt *slm)
     nl = slm->num_entries;
 
     for(; nl-- > 0;) {
-       solo_message(*ptr++);
+       solo_message("%s", *ptr++);
        solo_message("\n");
     }
 }

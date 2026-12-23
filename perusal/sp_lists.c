@@ -104,7 +104,7 @@ int solo_get_files(char *dir, struct solo_list_mgmt *lm)
 
     if(!(dir_ptr = opendir(dir))) {
 	snprintf(mess, sizeof(mess), "Cannot open directory %s\n", dir);
-	solo_message(mess);
+	solo_message("%s", mess);
 	return(-1);
     }
 
