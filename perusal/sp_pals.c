@@ -153,7 +153,7 @@ struct solo_palette_ptr *xsolo_get_palette(char *name, int frme)
 	pal->user_ww[frme] = YES;
 	pal = solo_push_palette(pal);
 	snprintf(mess, sizeof(mess), "Generated palette for %s\n", name);
-	solo_message(mess);
+	solo_message("%s", mess);
     }
     return(pal);
 }

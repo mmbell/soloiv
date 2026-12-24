@@ -52,7 +52,7 @@ static struct solo_frame_state_files *sfsf=NULL;
 
 
 static char * syn_sugar =
-" to of in with from by put-in is scale bias when and gates on km. degrees deg. deg mps m. low high increment around milliseconds meters-per-second";
+" to of in with from by put-in is scale bias when and gates on km. degrees deg. deg mps m. low high increment around milliseconds meters meters-per-second ";
 
 
 /* c------------------------------------------------------------------------ */
@@ -214,7 +214,7 @@ int se_absorb_strings(char *path_name, struct solo_str_mgmt **top_ssm)
     struct solo_str_mgmt *ssm;
     FILE *stream;
 
-
+    str[sizeof(str) -1] = '\0';	/* fgetz does not terminate a full buffer */
     if(!(stream = fopen(path_name, "r"))) {
 	uii_printf("Unable to open %s", path_name);
 	return(-1);
@@ -224,7 +224,7 @@ int se_absorb_strings(char *path_name, struct solo_str_mgmt **top_ssm)
     /* read in the new strings
      */
     for(nn=0;; nn++) {
-	if(!(a = fgetz(str, (int)88, stream))) {
+	if(!(a = fgetz(str, (int)sizeof(str) -1, stream))) {
 	    break;
 	}
 	ssm = se_pop_spair_string();
@@ -399,6 +399,7 @@ fgetz(char *aa, int nn, FILE *stream)
 	ii = fgetc(stream);
 	if(ii == EOF) {
 	    if(!jj) return(NULL);
+	    *c = '\0';
 	    return(aa);
 	}
 	if(ii == '\n') {	/* don't include the \n */
@@ -1065,7 +1066,8 @@ struct solo_edit_stuff *return_sed_stuff(void)
 	ucm = malloc_cmd_mgmt();
 
 	ucm->keyword = "new-histogram-file";
-	ucm->cmd_proc = se_xy_stuff;
+	ucm->cmd_proc = se_histog_setup;
+	ucm->one_time_only = YES;
 	ucm_prev->next = ucm;
 	ucm_prev = ucm;
 
@@ -1313,6 +1315,7 @@ struct solo_edit_stuff *return_sed_stuff(void)
 
 	ucm->keyword = "threshold";
 	ucm->cmd_proc = se_threshold_field;
+	ucm->xtra_tokens = 1;	/* the second value of "between" */
 	ucm_prev->next = ucm;
 	ucm_prev = ucm;
 
@@ -1875,7 +1878,7 @@ void se_all_fer_cmds(struct solo_list_mgmt *which)
     a = "for-each-ray";
     solo_add_list_entry(which, a, strlen(a));
 # endif
-    a = "header-value <name> is <real>";
+    a = "header-value <name> is <value>";
     solo_add_list_entry(which, a, strlen(a));
 
     a = "ignore-field <field>";
@@ -1962,12 +1965,12 @@ void se_all_input_commands(struct solo_list_mgmt *which)
 {
    char *a, str[SE_MAX_STRING];
    
-   a = "first-sweep date-time";
+   a = "first-sweep <date-time>";
    solo_add_list_entry(which, a, strlen(a));
    a = "generate-sweep-list for radar-name";
    solo_add_list_entry(which, a, strlen(a));
    
-   a = "last-sweep date-time";
+   a = "last-sweep <date-time>";
    solo_add_list_entry(which, a, strlen(a));
    
    a = "new-version";
@@ -1979,7 +1982,7 @@ void se_all_input_commands(struct solo_list_mgmt *which)
    a = "source-version-number is version-indicator";
    solo_add_list_entry(which, a, strlen(a));
    
-   a = "sweep-directory is directory-name";
+   a = "sweep-directory is <directory-name>";
    solo_add_list_entry(which, a, strlen(a));
    
 }

@@ -143,8 +143,8 @@ void se_clear_segments(int frame_num);
 void se_erase_segments(int frame_num, int num_points, struct bnd_point_mgmt *bpm);
 void se_draw_segments(int frame_num, int num_points, struct bnd_point_mgmt *bpm);
 void sp_do_lock_color(int frame);
-void uii_printf(char *message, ...);
-void solo_message(char *message, ...);
+void uii_printf(char *message, ...) __attribute__ ((format (printf, 1, 2)));
+void solo_message(char *message, ...) __attribute__ ((format (printf, 1, 2)));
 void solo_def_params(struct dd_general_info *dgi, int *list, int num_parms);
 void solo_data_color_lut(int frme);
 

@@ -14,6 +14,8 @@
 
 /* c------------------------------------------------------------------------ */
 
+# include <glib.h>		/* gint64 */
+
 struct zmap_points {
     struct zmap_points *next_list;
     struct zmap_points *next;
@@ -43,7 +45,7 @@ struct prev_bnd_sets {
 struct se_pairs {
     int low;
     int high;
-    int sum;
+    gint64 sum;
     float f_low;
     float f_high;
     float f_sum;
@@ -111,10 +113,10 @@ struct solo_edit_stuff {
     int histo_output_key;
     int histo_output_lines;
 
-    int low_count;
-    int medium_count;
-    int high_count;
-    int histo_missing_count;
+    gint64 low_count;
+    gint64 medium_count;
+    gint64 high_count;
+    gint64 histo_missing_count;
     int num_irreg_bins;
     int *counts_array;		/* low, high and between are tacked
 				 * onto the end of this array */
@@ -125,8 +127,8 @@ struct solo_edit_stuff {
     float histo_high;
     float histo_increment;
     float histo_missing_area;
-    float histo_sum;
-    float histo_sum_sq;
+    double histo_sum;
+    double histo_sum_sq;
 
     char histogram_field[12];
     char histo_directory[128];

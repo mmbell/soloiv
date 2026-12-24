@@ -188,7 +188,7 @@ int solo_set_lock_info(struct sweep_widget_info *swi)
 
     if(frme < 0 || frme >= SOLO_MAX_WINDOWS) {
 	snprintf(mess, sizeof(mess), "Bad frame number: %d\n", frme);
-	solo_message(mess);
+	solo_message("%s", mess);
 	return(SOLO_BAD_DIR_NAME);
     }
     wwptr = solo_return_wwptr(frme);
@@ -269,7 +269,7 @@ int solo_set_parameter_info(struct parameter_widget_info *pwi)
 
     if(frme < 0 || frme >= SOLO_MAX_WINDOWS) {
 	snprintf(mess, sizeof(mess), "Bad frame number: %d\n", frme);
-	solo_message(mess);
+	solo_message("%s", mess);
 	return(SOLO_BAD_DIR_NAME);
     }
     wwptr = solo_return_wwptr(frme);
@@ -345,7 +345,7 @@ int solo_set_parameter_info(struct parameter_widget_info *pwi)
 	    pal = solo_push_palette(pal);
 	    *pal->at->usual_parms = '\0';
 	    snprintf(mess, sizeof(mess), "Generated new palette %s\n", pwi->palette_name);
-	    solo_message(mess);
+	    solo_message("%s", mess);
 	}
 	solo_check_zap_parms(pwi->parameter_name, pal);
 	solo_subscribe_palette(frme, pal, pwi->parameter_name);
@@ -416,7 +416,7 @@ int solo_set_parameter_info(struct parameter_widget_info *pwi)
 	nn = solo_get_files(directory, spi->list_color_tables);
 	if(nn < 1) {
 	    snprintf(mess, sizeof(mess), "No files in dir: %s\n", directory);
-	    solo_message(mess);
+	    solo_message("%s", mess);
 	    ok = NO;
 	}
 	else
@@ -531,7 +531,7 @@ int solo_set_sweep_info(struct sweep_widget_info *swi)
 
     if(frme < 0 || frme >= SOLO_MAX_WINDOWS) {
 	snprintf(mess, sizeof(mess), "Bad frame number: %d\n", frme);
-	solo_message(mess);
+	solo_message("%s", mess);
 	return(SOLO_BAD_DIR_NAME);
     }
     solo_set_lock_info(swi);
@@ -964,7 +964,7 @@ int solo_set_view_info(struct view_widget_info *pvi, struct landmark_widget_info
 
     if(frme < 0 || frme >= SOLO_MAX_WINDOWS) {
 	snprintf(mess, sizeof(mess), "Bad frame number: %d\n", frme);
-	solo_message(mess);
+	solo_message("%s", mess);
 	return(SOLO_BAD_DIR_NAME);
     }
     wwptr = solo_return_wwptr(frme);

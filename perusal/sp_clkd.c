@@ -264,7 +264,7 @@ void sp_ts_seek_field_vals(int frme)
 
 	if((wwptr->file_id = open(str, O_RDONLY, 0)) < 0) {
 	    snprintf(mess, sizeof(mess), "Unable to open sweep %s\n", str);
-	    solo_message(mess);
+	    solo_message("%s", mess);
 	    return;
 	}
 	slash_path_n(dgi->directory_name, sizeof(dgi->directory_name), tssi->directory);

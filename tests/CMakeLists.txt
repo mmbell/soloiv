@@ -326,6 +326,18 @@ if(SOLOIV_IO_BACKEND STREQUAL "radx")
     set_tests_properties(test_cmd_no_template PROPERTIES
         WORKING_DIRECTORY ${FIXTURES})
 
+    # Command audit: the parser's table, templates and help examples, then
+    # every command's effect against an oracle, one test per handler group.
+    foreach(t test_cmd_keywords_parse test_cmds_arith_flags
+              test_cmds_copy_threshold test_cmds_header_value
+              test_cmds_filters test_cmds_velocity test_cmds_boundary
+              test_cmds_histogram test_cmds_files test_boundary_files)
+        soloiv_add_test(${t})
+        set_tests_properties(${t} PROPERTIES WORKING_DIRECTORY ${FIXTURES})
+    endforeach()
+    # one process per data set, several edits each: slow on a sanitizer build
+    set_tests_properties(test_cmds_header_value PROPERTIES TIMEOUT 300)
+
     # An Examine edit must survive Apply Edits. The commit rewrote the sweep
     # file in place but the refresh re-read it through the stale rio cache,
     # so the deleted points came back.
@@ -428,7 +440,7 @@ if(SOLOIV_IO_BACKEND STREQUAL "radx")
     target_include_directories(test_radx_write_edges PRIVATE ${CMAKE_SOURCE_DIR}/translate)
     set_tests_properties(test_radx_write_edges PROPERTIES
         WORKING_DIRECTORY ${FIXTURES})
-    foreach(c si08 absent longname)
+    foreach(c si08 absent longname failray)
         add_test(NAME test_radx_write_edges_${c} COMMAND test_radx_write_edges ${c})
         set_tests_properties(test_radx_write_edges_${c} PROPERTIES
             TIMEOUT 60 WORKING_DIRECTORY ${FIXTURES})

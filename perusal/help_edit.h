@@ -137,7 +137,7 @@ static const gchar * edit_bnds[] = {
 
 static const gchar * help_messages[] = {
 "overview",
-"BB-ac-unfolding",
+"BB-unfolding",
 "absolute-value",
 "and-bad-flags",
 "assert-bad-flags",
@@ -147,7 +147,6 @@ static const gchar * help_messages[] = {
 "copy",
 "copy-bad-flags",
 "despeckle",
-"do-defreckling",
 "do-histogram",
 "duplicate",
 "establish-and-reset",
@@ -166,7 +165,7 @@ static const gchar * help_messages[] = {
 "radial-shear",
 "remove-aircraft-motion",
 "remove-ring",
-"remove-stomr-motion",
+"remove-storm-motion",
 "remove-surface",
 "rewrite",
 "set-bad-flags",
@@ -187,10 +186,10 @@ static const gchar * canned_command_sets[] = {
 "zap-test",
 };
 
-static const gchar * BB_ac_unfolding[] = {
-"!  Help file for the \"BB-ac-unfolding\" command which has the form:",
+static const gchar * BB_unfolding[] = {
+"!  Help file for the \"BB-unfolding\" command which has the form:",
 " ",
-"    BB-ac-unfolding in <field-name>",
+"    BB-unfolding in <field-name>",
 " ",
 "!  Replace angle brackets and argument types with appropriate arguments.",
 "  ",
@@ -199,7 +198,7 @@ static const gchar * BB_ac_unfolding[] = {
 "!  average of a certain number of gates being greater than the",
 "!  Nyquist Velocity. This command is meant for aircraft data.",
 "  ",
-"!  Other \"one-time\" commands that affect BB-ac-unfolding are:",
+"!  Other \"one-time\" commands that affect BB-unfolding are:",
 " ",
 "    BB-gates-averaged is <integer> gates",
 "!  The number of gates in the running average",
@@ -371,26 +370,6 @@ static const gchar * despeckle[] = {
 "!  defines a speckle and <integer> or less gates surrounded",
 "!  by delete flags.",
 "!  This operation removes speckles",
-};
-
-static const gchar * do_defreckling[] = {
-"!  Help file for the \"do-defreckling\" command which has the form:",
-" ",
-"    do-defreckling in <field>",
-" ",
-"!  Replace angle brackets and argument types with appropriate arguments.",
-"!  Other \"one-time\" commands that affect defreckling are:",
-" ",
-"    freckle-average is <integer> gates",
-"!  number of gates in the running average",
-"    freckle-threshold is <real>",
-"!  maximum acceptable shear for determining a freckle",
-" ",
-"!  A point is deleted if the difference between it and the running",
-"!  average is greater than the max shear. We start out averaging",
-"!  n gates ahead but once we have encountered n non-shear points",
-"!  we go to a trailing average. See also",
-"    flag-freckles",
 };
 
 static const gchar * do_histogram[] = {
@@ -579,7 +558,7 @@ static const gchar * forced_unfolding[] = {
 static const gchar * header_value[] = {
 "!  Help file for the \"header-value\" command which has the form:",
 " ",
-"    header-value <name> is <real>",
+"    header-value <name> is <value>",
 "!  Replace angle brackets and argument types with appropriate arguments.",
 " ",
 "!  Changes the value of the named variable in one of the headers",
@@ -603,8 +582,12 @@ static const gchar * header_value[] = {
 "    header-value corr-rot-angle by 5. degrees",
 "    header-value ipp1 is 1.1 milliseconds",
 "    header-value ipp2 is 1.0 milliseconds",
+"    header-value scan-mode is RHI",
+"    header-value diddle-elevation is 0.0",
+"!  replaces every elevation by 180 degrees minus the elevation;",
+"!  the value is not used",
 " ",
-"!  Tokens following the <real> are ignored but can be included to",
+"!  Tokens following the <value> are ignored but can be included to",
 "!  clarify the units of the header value",
 "!  \"rotation-angle\" and \"tilt-angle\" modify the platform header for",
 "!  every ray and modifying the \"rotation-angle\" is only useful for",
@@ -658,11 +641,11 @@ static const gchar * one_time[] = {
 " ",
 "    freckle-average is <integer> gates",
 " ",
-"!  used by \"do-defreckling\" to indicate the number of gates to average",
+"!  used by \"flag-freckles\" to indicate the number of gates to average",
 " ",
 "    freckle-threshold is <real>",
 " ",
-"!  used by \"do-defreckling\" to indicate the maximum acceptable shear",
+"!  used by \"flag-freckles\" to indicate the maximum acceptable shear",
 "!  between a gate and the running average",
 " ",
 "    offset-for-radial-shear is <integer> gates",
@@ -815,12 +798,14 @@ static const gchar * set_bad_flags[] = {
 static const gchar * threshold[] = {
 "!  Help file for the \"threshold\" command which has the form:",
 " ",
-"    threshold <field> on <field> <below>|<above> <real>",
+"    threshold <field> on <field> <below>|<above>|<between> <real> [and <real>]",
 "!  Replace angle brackets and argument types with appropriate arguments.",
 "  ",
 "!  Two example commands are:",
 "    threshold VT on NCP below 0.333",
 "    threshold VT on SW above 5.0",
+"!  \"between\" deletes the gates whose value is in the interval:",
+"    threshold VT on DZ between -5.0 and 5.0",
 };
 
 static const gchar * unconditional_delete[] = {

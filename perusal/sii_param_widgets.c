@@ -464,21 +464,21 @@ int sii_param_dump_ctbls (FILE *stream)
     gd.sizeof_struct = sizeof (gd) + len;
     if (gd.sizeof_struct > MAX_REC_SIZE) {
 	snprintf(mess, sizeof(mess), "Color table %s too big to save\n", aa);
-	solo_message(mess);
+	solo_message("%s", mess);
 	continue;
     }
     if((nn = fwrite(&gd, sizeof(char), sizeof(gd), stream))
 	   < sizeof(gd))
       {
 	snprintf(mess, sizeof(mess), "Problem writing color table: %s\n", aa);
-	solo_message(mess);
+	solo_message("%s", mess);
 	return 0;
       }
     if((nn = fwrite((void *)bb, sizeof(char), len, stream))
 	   < len)
       {
 	snprintf(mess, sizeof(mess), "Problem writing color table: %s\n", aa);
-	solo_message(mess);
+	solo_message("%s", mess);
 	return 0;
       }
     

@@ -38,7 +38,8 @@ extern GString *gs_complaints;
 static struct solo_edit_stuff *seds=NULL;
 static struct solo_str_mgmt *se_spair_strings=NULL;
 static FILE *histo_stream;
-static FILE *x_y_stream;
+/* one open xy-listing file per command line, keyed by its struct ui_command */
+static GHashTable *x_y_streams;
 static double areaXval;
 
 # define SE_HISTO_COLS 50	/* width of the bars and the scale */
@@ -109,19 +110,22 @@ int se_histo_output(void)
 {
    struct solo_str_mgmt *ssm;
    struct solo_edit_stuff *seds;
-   char str[256], mess[512];
+   char str[512], mess[640];
 
    seds = return_sed_stuff();	/* solo editing struct */
    se_print_ssm_strings(seds->h_output);
 
    if(seds->histo_output_key == SE_HST_COPY) {
       if(!histo_stream) {
-	 slash_path(str, seds->histo_directory);
-	 strcat(str, seds->histo_filename);
+	 /* the sweep directory of this run unless the user named one */
+	 slash_path_n(str, sizeof(str)
+		      , *seds->histo_directory ? seds->histo_directory
+		      : seds->sfic->directory_text);
+	 g_strlcat(str, seds->histo_filename, sizeof(str));
 	 if(strlen(seds->histo_comment)) {
-	    strcat(str, ".");
+	    g_strlcat(str, ".", sizeof(str));
 	    se_fix_comment(seds->histo_comment);
-	    strcat(str, seds->histo_comment);
+	    g_strlcat(str, seds->histo_comment, sizeof(str));
 	 }
 	 if(!(histo_stream = fopen(str, "w"))) {
 	    snprintf(mess, sizeof(mess), "Could not open histogram file : %s\n"
@@ -264,7 +268,8 @@ void se_histo_fin_irreg_areas(void)
 
 void se_histo_fin_irreg_counts(void)
 {
-    int ii, kk, mm, nn=0, mark, min, max, med, step;
+    int ii, kk, nn=0, mark, med;
+    gint64 min, max, step;
     float f, f_val, f_sum, ff_sum, f_inc, rcp_inc, f_mode, f_mean, f_sdev;
     float f_median;
     double d;
@@ -321,8 +326,8 @@ void se_histo_fin_irreg_counts(void)
     snprintf(str, sizeof(str), "%8.2f to %8.2f", f_inc, f_inc); e = str +strlen(str);
 
     memset(str, ' ', sizeof(str));
-    for(kk=0; kk < SE_HISTO_TICKS && min +(long)kk*step <= max; kk++) {
-	snprintf(number, sizeof(number), "%7d", (int)(min +kk*step));
+    for(kk=0; kk < SE_HISTO_TICKS && min +kk*step <= max; kk++) {
+	snprintf(number, sizeof(number), "%7" G_GINT64_FORMAT, min +kk*step);
 	if(!se_histo_put(str, sizeof(str), (e-6-str) +10*kk, number))
 	      break;
     }
@@ -332,7 +337,7 @@ void se_histo_fin_irreg_counts(void)
     se_append_string(&seds->h_output, ssm);
 
     memset(str, ' ', sizeof(str));
-    for(kk=0; kk < SE_HISTO_TICKS && min +(long)kk*step <= max; kk++) {
+    for(kk=0; kk < SE_HISTO_TICKS && min +kk*step <= max; kk++) {
 	if(!se_histo_put(str, sizeof(str), (e+1-str) +10*kk, "|"))
 	      break;
     }
@@ -363,7 +368,8 @@ void se_histo_fin_areas(char *name)
     float f, f_val, f_sum, rcp_inc, f_min, f_max, f_mode, f_median;
     float f_mean, f_sdev, f_sum2, f_inc;
     DD_TIME dts;
-    double d;
+    double d, d_mean;
+    gint64 total;
     char *a, *b, *c, *e, H='H', str[88], number[16];
     struct se_pairs *pair;
     struct solo_str_mgmt *ssm;
@@ -393,22 +399,26 @@ void se_histo_fin_areas(char *name)
 
     ssm = se_pop_spair_string();
     snprintf(ssm->at, SE_MAX_STRING,
-	    "       Missing: %8d gates\n", seds->histo_missing_count);
+	    "       Missing: %8" G_GINT64_FORMAT " gates\n"
+	    , seds->histo_missing_count);
     se_append_string(&seds->h_output, ssm);
 
     ssm = se_pop_spair_string();
     snprintf(ssm->at, SE_MAX_STRING,
-	    "   Points below:%8d gates\n", seds->low_count);
+	    "   Points below:%8" G_GINT64_FORMAT " gates\n"
+	    , seds->low_count);
     se_append_string(&seds->h_output, ssm);
 
     ssm = se_pop_spair_string();
     snprintf(ssm->at, SE_MAX_STRING,
-	    "   Points above:%8d gates\n", seds->high_count);
+	    "   Points above:%8" G_GINT64_FORMAT " gates\n"
+	    , seds->high_count);
     se_append_string(&seds->h_output, ssm);
 
     ssm = se_pop_spair_string();
     snprintf(ssm->at, SE_MAX_STRING,
-	    "Points between: %8d gates\n", seds->medium_count);
+	    "Points between: %8" G_GINT64_FORMAT " gates\n"
+	    , seds->medium_count);
     se_append_string(&seds->h_output, ssm);
 
 # ifdef obsolete
@@ -417,10 +427,11 @@ void se_histo_fin_areas(char *name)
     f_sdev = sqrt((((double)nn*seds->histo_sum_sq -f_mean*f_mean)
 			   /((double)nn*(nn-1))));
 # else
-    nn = seds->medium_count;
-    f_mean = seds->histo_sum/nn;
-    f_sdev = sqrt((((double)seds->histo_sum_sq -nn*f_mean*f_mean)
-			   /((double)(nn-1))));
+    total = seds->medium_count;
+    d_mean = seds->histo_sum/total;
+    d = (seds->histo_sum_sq -total*d_mean*d_mean)/(double)(total-1);
+    f_mean = d_mean;
+    f_sdev = d > 0 ? sqrt(d) : 0; /* rounding can leave d just below 0 */
 # endif
     ssm = se_pop_spair_string();
     snprintf(ssm->at, SE_MAX_STRING,
@@ -432,7 +443,7 @@ void se_histo_fin_areas(char *name)
 	    "  Sdev: %7.1f\n", f_sdev);
     se_append_string(&seds->h_output, ssm);
 
-    if(nn <= 1) {
+    if(total <= 1) {
 	mark = 0;
 	return;
     }
@@ -540,11 +551,13 @@ void se_histo_fin_areas(char *name)
 
 void se_histo_fin_counts(void)
 {
-    int ii, kk, mm, nn=0, mark, min, max, med, step;
+    int ii, nn=0, mark, med;
+    gint64 kk, mm, min, max, step;
     float f, f_val, f_sum, ff_sum, f_inc, rcp_inc, f_mode, f_mean, f_sdev;
     float f_median;
     DD_TIME dts;
-    double d;
+    double d, d_mean;
+    gint64 total;
     char *a, *b, *c, *e, H='H', str[88], number[16];
     struct se_pairs *pair;
     struct solo_str_mgmt *ssm;
@@ -581,22 +594,26 @@ void se_histo_fin_counts(void)
 
     ssm = se_pop_spair_string();
     snprintf(ssm->at, SE_MAX_STRING,
-	    "       Missing: %8d gates\n", seds->histo_missing_count);
+	    "       Missing: %8" G_GINT64_FORMAT " gates\n"
+	    , seds->histo_missing_count);
     se_append_string(&seds->h_output, ssm);
 
     ssm = se_pop_spair_string();
     snprintf(ssm->at, SE_MAX_STRING,
-	    "   Points below:%8d gates\n", seds->low_count);
+	    "   Points below:%8" G_GINT64_FORMAT " gates\n"
+	    , seds->low_count);
     se_append_string(&seds->h_output, ssm);
 
     ssm = se_pop_spair_string();
     snprintf(ssm->at, SE_MAX_STRING,
-	    "   Points above:%8d gates\n", seds->high_count);
+	    "   Points above:%8" G_GINT64_FORMAT " gates\n"
+	    , seds->high_count);
     se_append_string(&seds->h_output, ssm);
 
     ssm = se_pop_spair_string();
     snprintf(ssm->at, SE_MAX_STRING,
-	    "Points between: %8d gates\n", seds->medium_count);
+	    "Points between: %8" G_GINT64_FORMAT " gates\n"
+	    , seds->medium_count);
     se_append_string(&seds->h_output, ssm);
 
 # ifdef obsolete
@@ -605,10 +622,11 @@ void se_histo_fin_counts(void)
     f_sdev = sqrt((((double)nn*seds->histo_sum_sq -f_mean*f_mean)
 			   /((double)nn*(nn-1))));
 # else
-    nn = seds->medium_count;
-    f_mean = seds->histo_sum/nn;
-    f_sdev = sqrt((((double)seds->histo_sum_sq -nn*f_mean*f_mean)
-			   /((double)(nn-1))));
+    total = seds->medium_count;
+    d_mean = seds->histo_sum/total;
+    d = (seds->histo_sum_sq -total*d_mean*d_mean)/(double)(total-1);
+    f_mean = d_mean;
+    f_sdev = d > 0 ? sqrt(d) : 0; /* rounding can leave d just below 0 */
 # endif
     ssm = se_pop_spair_string();
     snprintf(ssm->at, SE_MAX_STRING,
@@ -620,14 +638,13 @@ void se_histo_fin_counts(void)
 	    "  Sdev: %8.2f\n", f_sdev);
     se_append_string(&seds->h_output, ssm);
 
-    if(nn <= 1) {
+    if(total <= 1) {
 	mark = 0;
 	return;
     }
 
     f_mode = f_val = seds->histo_low + 0.5 * seds->histo_increment;
     min = max = *seds->counts_array;
-    nn = seds->medium_count;
     f_sum = ff_sum = kk = mm = med = 0;
 
 
@@ -642,7 +659,7 @@ void se_histo_fin_counts(void)
 	}
 	if(kk < min) min = kk;
 	mm += kk;
-	if(!med && mm >= nn/2) {
+	if(!med && 2*mm >= total) {
 	    med = YES;
 	    f_median = f_val;
 	}
@@ -674,8 +691,8 @@ void se_histo_fin_counts(void)
     snprintf(str, sizeof(str), "%8.2f ", f_val); e = str +strlen(str);
 
     memset(str, ' ', sizeof(str));
-    for(kk=0; kk < SE_HISTO_TICKS && min +(long)kk*step <= max; kk++) {
-	snprintf(number, sizeof(number), "%7d", (int)(min +kk*step));
+    for(kk=0; kk < SE_HISTO_TICKS && min +kk*step <= max; kk++) {
+	snprintf(number, sizeof(number), "%7" G_GINT64_FORMAT, min +kk*step);
 	if(!se_histo_put(str, sizeof(str), (e-5-str) +10*kk, number))
 	      break;
     }
@@ -685,7 +702,7 @@ void se_histo_fin_counts(void)
     se_append_string(&seds->h_output, ssm);
 
     memset(str, ' ', sizeof(str));
-    for(kk=0; kk < SE_HISTO_TICKS && min +(long)kk*step <= max; kk++) {
+    for(kk=0; kk < SE_HISTO_TICKS && min +kk*step <= max; kk++) {
 	if(!se_histo_put(str, sizeof(str), (e-str) +10*kk, "|"))
 	      break;
     }
@@ -739,29 +756,51 @@ void se_histo_init(struct solo_edit_stuff *seds)
 	seds->histo_increment = (seds->histo_high -seds->histo_low)/nb;
     }
     else {
-	nb = (seds->histo_high -seds->histo_low)/seds->histo_increment;
+	/* a last partial bin takes the values up to "high" */
+	nb = ceil(((double)seds->histo_high -seds->histo_low)
+		  /seds->histo_increment -1.e-4);
+	if(nb < 1)
+	    nb = 1;
     }
 
     if(H_AREAS SET_IN seds->histo_key) {	/* set up for areas */
-	if(nb != seds->histo_num_bins) {
-	    if(seds->areas_array)
-		  free(seds->areas_array);
-	    seds->areas_array = (float *)malloc((nb+1)*sizeof(float));
-	}
+	free(seds->areas_array);
+	seds->areas_array = (float *)malloc((nb+1)*sizeof(float));
 	memset(seds->areas_array, 0, (nb+1)*sizeof(float));
 	seds->low_area = seds->high_area = 0;
     }
     else {			/* counts! */
-	if(nb != seds->histo_num_bins) {
-	    if(seds->counts_array)
-		  free(seds->counts_array);
-	    seds->counts_array = (int *)malloc((nb+1)*sizeof(int));
-	}
+	free(seds->counts_array);
+	seds->counts_array = (int *)malloc((nb+1)*sizeof(int));
 	memset(seds->counts_array, 0, (nb+1)*sizeof(int));
     }
     seds->histo_num_bins = nb;
     seds->histo_missing_count = 0;
     return;
+}
+/* c------------------------------------------------------------------------ */
+
+/* Can bins be made from the current settings? */
+static int se_histo_bins_ok(struct solo_edit_stuff *seds)
+{
+    struct se_pairs *pair;
+    float low, high;
+
+    if(H_IRREG SET_IN seds->histo_key) {
+	low = seds->h_pairs->f_low;
+	high = seds->h_pairs->f_high;
+	for(pair=seds->h_pairs->next; pair; pair=pair->next) {
+	    if(pair->f_low < low)
+		  low = pair->f_low;
+	    if(pair->f_high > high)
+		  high = pair->f_high;
+	}
+	return(high > low);
+    }
+    /* the upper limit keeps the bin arrays and the listing sane */
+    return(seds->histo_high > seds->histo_low && seds->histo_increment > 0
+	   && ((double)seds->histo_high -seds->histo_low)
+	   /seds->histo_increment <= 100000);
 }
 /* c------------------------------------------------------------------------ */
 
@@ -778,16 +817,14 @@ se_histo_ray (	/* #do-histogram# */
      */
 # define PIOVR360 .00872664626
     struct ui_command *cmdq=cmds+1; /* point to the first argument */
-    static int first_time;
+    static int ready = NO;	/* bins set up for this run */
     int ii, jj, kk, mm, nn, pn, sn, bad, mark;
     int nc, ndx_ss;
     double d, dr, r1, r2;
     struct dd_ray_sector *ddrc;
-    float rcp_inc;
-    float scale, rcp_scale, bias, area, *rr;
+    float scale, bias, area, *rr;
     float *low_area, *high_area, *between_area;
     int *low_counts, *high_counts, *between_counts;
-    int scaled_low, scaled_high, scaled_inc;
     char *name, radar[12], histo_title[88];
     static char file_name[128];
 
@@ -803,6 +840,10 @@ se_histo_ray (	/* #do-histogram# */
     seds = return_sed_stuff();	/* solo editing struct */
     name = seds->histogram_field;
     if(seds->finish_up) {
+	if(!ready) {		/* no ray got as far as the bins */
+	    uii_printf("No histogram: no ray was processed\n");
+	    return(1);
+	}
 	if(H_BINS SET_IN seds->histo_key) 
 	      se_histo_fin_counts();
 	else
@@ -811,7 +852,7 @@ se_histo_ray (	/* #do-histogram# */
 	return(1);
     }
     if(seds->process_ray_count == 1) {
-	first_time = YES;
+	ready = NO;
     }
     if(seds->use_boundary && seds->boundary_exists && !seds->num_segments) {
 	return(1);		/* ray does not intersect the boundary */
@@ -833,13 +874,19 @@ se_histo_ray (	/* #do-histogram# */
 # endif
     bad = dds->parm[pn]->bad_data;
     scale = dds->parm[pn]->parameter_scale;
-    rcp_scale = 1./scale;
     bias = dds->parm[pn]->parameter_bias;
     rr = dds->celv->dist_cells;
     dr = *(rr+1) - (*rr);
 
-    if(first_time) {
-	first_time = NO;
+    if(!ready) {
+	if(!se_histo_bins_ok(seds)) {
+	    sii_message("do-histogram needs regular-histogram-parameters with "
+			"high > low and increment > 0, or irregular bins "
+			"that span a range\n");
+	    seds->punt = YES;
+	    return(-1);
+	}
+	ready = YES;
 	seds->histo_start_time = dgi->time;
 	seds->histo_fixed_angle = dgi->dds->swib->fixed_angle;
 	strcpy(seds->histo_radar_name
@@ -848,18 +895,11 @@ se_histo_ray (	/* #do-histogram# */
 	 * set up for this run
 	 * create a file name from the first ray
 	 */
-	if(!(*seds->histo_directory)) {
-	    strcpy(seds->histo_directory, seds->sfic->directory_text);
-	}
 	dd_file_name("hgm", (long)seds->histo_start_time
 		     , seds->histo_radar_name, 0, seds->histo_filename);
 	se_histo_init(seds);
 	areaXval = 0;
     }
-    scaled_low = DD_SCALE(seds->histo_low, scale, bias);
-    scaled_high = DD_SCALE(seds->histo_high, scale, bias);
-    scaled_inc = DD_SCALE(seds->histo_increment, scale, bias);
-    rcp_inc = 1./scaled_inc;
     nc = dgi->clip_gate +1;
     seds->histo_stop_time = dgi->time;
 
@@ -877,23 +917,34 @@ se_histo_ray (	/* #do-histogram# */
 	    continue;
 	}
 
+	/* bin in physical units: the limits and increment need not fall on
+	 * stored values, and the field may have a bias
+	 */
+	d = ((double)xx -bias)/scale;
+	if((float)d < seds->histo_low)
+	    pn = -1;
+	else if((float)d >= seds->histo_high)
+	    pn = 1;
+	else {
+	    pn = 0;
+	    /* the small offset keeps a value on a bin edge in the upper bin */
+	    kk = floor((d -seds->histo_low)/seds->histo_increment +1.e-4);
+	    if(kk < 0)
+		kk = 0;
+	    if(kk >= seds->histo_num_bins)
+		kk = seds->histo_num_bins -1;
+	}
+
 	if(H_BINS SET_IN seds->histo_key) {
-	    if(xx < scaled_low) {
+	    if(pn < 0) {
 		seds->low_count++;
 	    }
-	    else if(xx >= scaled_high) {
+	    else if(pn > 0) {
 		seds->high_count++;
 	    }
 	    else {
 		seds->medium_count++;
-		kk = (xx-scaled_low)*rcp_inc;
-# ifdef obsolete
-		if(kk < 0 || kk >= seds->histo_num_bins) {
-		   mark = 0;
-		}
-# endif
 		(*(seds->counts_array+kk))++;
-		d = DD_UNSCALE(xx, rcp_scale, bias);
 		seds->histo_sum += d;
 		seds->histo_sum_sq += d*d;
 	    }
@@ -918,20 +969,18 @@ se_histo_ray (	/* #do-histogram# */
 # endif
 	    area = fabs(ddrc->sector) * PIOVR360 * ( SQ(r2) - SQ(r1) );
 		
-	    if(xx < scaled_low) {
+	    if(pn < 0) {
 		seds->low_count++;
 		seds->low_area += area;
 	    }
-	    else if(xx >= scaled_high) {
+	    else if(pn > 0) {
 		seds->high_count++;
 		seds->high_area += area;
 	    }
 	    else {
 		seds->medium_count++;
-		areaXval += area * DD_UNSCALE( xx, rcp_scale, bias );
-		kk = (xx-scaled_low)*rcp_inc;
+		areaXval += area * d;
 		*(seds->areas_array+kk) += area;
-		d = DD_UNSCALE(xx, rcp_scale, bias);
 		seds->histo_sum += d;
 		seds->histo_sum_sq += d*d;
 	    }
@@ -978,7 +1027,8 @@ int se_histog_setup(int arg, struct ui_command *cmds)
 
     if(strncmp(cmds->uc_text, "area-histogram", 9) == 0 ||
        strncmp(cmds->uc_text, "count-histogram", 9) == 0) {
-	strcpy(seds->histogram_field, cmdq->uc_text);
+	g_strlcpy(seds->histogram_field, cmdq->uc_text
+		  , sizeof(seds->histogram_field));
 	seds->num_irreg_bins = 0;
 	for(hp=seds->h_pairs; hp;) { /* free irreg pairs if any */
 	    hpn = hp->next;
@@ -1011,12 +1061,14 @@ int se_histog_setup(int arg, struct ui_command *cmds)
 	seds->histo_increment = (cmdq++)->uc_v.us_v_float;
     }
     else if(strncmp(cmds->uc_text, "histogram-comment", 15) == 0) {
-	se_unquote_string(seds->histo_comment, cmdq->uc_text);
+	se_unquote_string(str, cmdq->uc_text);
+	g_strlcpy(seds->histo_comment, str, sizeof(seds->histo_comment));
 	seds->histo_output_key = SE_HST_COPY;
     }
     else if(strncmp(cmds->uc_text, "histogram-directory", 15) == 0 ||
 	    strncmp(cmds->uc_text, "xy-directory", 6) == 0) {
-	se_unquote_string(seds->histo_directory, cmdq->uc_text);
+	se_unquote_string(str, cmdq->uc_text);
+	g_strlcpy(seds->histo_directory, str, sizeof(seds->histo_directory));
 	seds->histo_output_key = SE_HST_COPY;
     }
     else if(strncmp(cmds->uc_text, "histogram-flush", 15) == 0) {
@@ -1044,13 +1096,15 @@ int se_histog_setup(int arg, struct ui_command *cmds)
 	  bb = "/scr/hotlips/oye/src/spol/misc/tfb.txt";
        }
        mark = 0;
+       size = 0;		/* stays 0 for a file with no points */
        if( strcmp( str, "cases" ) == 0 ) {
 	  bb = "/scr/hotlips/oye/spol/cases/walnut10";
 	  skip = 5;
        }
 	buf = absorb_zmap_bnd( bb, skip, &size );
 	if( buf ) {
-	    se_unpack_bnd_buf( buf, size );
+	    if( size > 0 )
+		{ se_unpack_bnd_buf( buf, size ); }
 	    free( buf );
 	}
     }
@@ -1058,7 +1112,7 @@ int se_histog_setup(int arg, struct ui_command *cmds)
 	if( !site_list_count++ ) {
 	    if( ( gg = getenv( "GAUGES_DIR" )) ||
 		( gg = getenv( "RAIN_GAUGES_DIR" )) ) {
-		slash_path( gauge_dir, gg );
+		slash_path_n( gauge_dir, sizeof( gauge_dir ), gg );
 	    }
 	    else {
 		slash_path( gauge_dir, "/scr/hotlips/oye/spol/cases" );
@@ -1076,7 +1130,8 @@ int se_histog_setup(int arg, struct ui_command *cmds)
 	else if( !( gg = strchr( str, '/' ))) {
 	    /* we do not have a full path name
 	     */
-	    strcpy( gauge_file, str );
+	    g_strlcpy( gauge_file, str
+		       , sizeof( gauge_dir ) - ( gauge_file - gauge_dir ));
 	    bb = gauge_dir;
 	}
 	/* code for these routines is in "se_bnd.c"
@@ -1096,7 +1151,8 @@ int se_histog_setup(int arg, struct ui_command *cmds)
 	    ww = 0;
 	}
 	else {
-	    ww = (cmdq)->uc_v.us_v_int; /* frame number */
+	    /* an optional extra token is not converted by the parser */
+	    ww = atoi( cmdq->uc_text ); /* frame number */
 	    if( ww < 0 )
 		{ ww = 0; }
 	    else if( ww > 0 && ww <= 6 )
@@ -1107,6 +1163,10 @@ int se_histog_setup(int arg, struct ui_command *cmds)
 # ifdef obsolte
 	ww = (cmdq++)->uc_v.us_v_float -1; /* frame number */
 # endif
+	if( !solo_return_wwptr( ww )->lead_sweep ) {
+	    uii_printf( "Frame %d has no sweep\n", ww+1 );
+	    return(1);
+	}
 	list_zmap_values( bb, ww );
     }
     else if(strncmp(cmds->uc_text, "select-site-list", 7) == 0) {
@@ -1137,44 +1197,34 @@ int se_xy_stuff(int arg, struct ui_command *cmds)
     struct dd_general_info *dgi;
     char *src_name, *dst_name;
     struct dds_structs *dds;
-    int ii, jj, fn, fns, fnd, size=0, mark, ns, nd, nc, bad, rescale=NO;
-    char *a=NULL, *b=NULL, str[256];
+    int ii, jj, fn, fns, fnd, size=0, mark, ns, nd, nc, bad, bad_x, rescale=NO;
+    char *a=NULL, *b=NULL, str[512];
+    FILE *x_y_stream;
     unsigned short *bnd, *flag;
     short *ss, *tt, *zz;
     float srs_scale, rcp_scale, srs_bias, dst_scale, dst_bias, x, y;
     float rcp_yscale;
     DD_TIME dts;
 
+    seds = return_sed_stuff();
+    if(!x_y_streams)
+	x_y_streams = g_hash_table_new(g_direct_hash, g_direct_equal);
+    x_y_stream = (FILE *)g_hash_table_lookup(x_y_streams, cmds);
+
     src_name = (cmdq++)->uc_text;
     dst_name = (cmdq++)->uc_text;
     ns = strlen(src_name);
     nd = strlen(dst_name);
 
-    seds = return_sed_stuff();
     dgi = dd_window_dgi(seds->se_frame);
     dds = dgi->dds;
 
     if(seds->finish_up) {
-       if(strncmp(cmds->uc_text, "xy-listing", 3) == 0) { 
-# ifdef obsolete
-
-	  /* dump end time and close file
-	   */
-	  dts.time_stamp = seds->histo_stop_time;
-	  fprintf(x_y_stream, "#xy-stop-time: ");
-	  d_unstamp_time(&dts);
-	  fprintf(x_y_stream, "%02d%02d%02d%02d%02d%02d\n"
-		  , dts.year -1900
-		  , dts.month
-		  , dts.day
-		  , dts.hour
-		  , dts.minute
-		  , dts.second
-		  );
-# endif
-	  fclose(x_y_stream);
-       }
-       return(1);
+	if(x_y_stream) {
+	    fclose(x_y_stream);
+	    g_hash_table_remove(x_y_streams, cmds);
+	}
+	return(1);
     }
 
     if(seds->process_ray_count == 1) {
@@ -1185,24 +1235,28 @@ int se_xy_stuff(int arg, struct ui_command *cmds)
 	  dts.time_stamp = seds->histo_start_time = dgi->time;
 	  strcpy(seds->histo_radar_name
 		 , dd_radar_namec(dgi->dds->radd->radar_name));
-	  if(!(*seds->histo_directory)) {
-	     strcpy(seds->histo_directory, seds->sfic->directory_text);
+	  if(x_y_stream) {	/* left by a run that did not finish */
+	     fclose(x_y_stream);
+	     g_hash_table_remove(x_y_streams, cmds);
 	  }
-	  slash_path(str, seds->histo_directory);
+	  slash_path_n(str, sizeof(str)
+		       , *seds->histo_directory ? seds->histo_directory
+		       : seds->sfic->directory_text);
 	  dd_file_name("xyp", (long)seds->histo_start_time
 		       , seds->histo_radar_name, 0, str+strlen(str));
 	  if(strlen(seds->histo_comment)) {
-	     strcat(str, ".");
+	     g_strlcat(str, ".", sizeof(str));
 	     se_fix_comment(seds->histo_comment);
-	     strcat(str, seds->histo_comment);
+	     g_strlcat(str, seds->histo_comment, sizeof(str));
 	  }
 	  /* tack on the variable names
 	   */
 	  snprintf(str+strlen(str), sizeof(str) - strlen(str), ",%s,%s", src_name, dst_name);
 
 	  if(!(x_y_stream = fopen(str, "w"))) {
-	     uii_printf("Could not open xy-listing file : %s\n"
-		       , str);
+	     g_string_append_printf
+		 (gs_complaints, "Could not open xy-listing file : %s\n", str);
+	     sii_message(gs_complaints->str);
 	     seds->punt = YES;
 	     return(0);
 	  }
@@ -1221,6 +1275,7 @@ int se_xy_stuff(int arg, struct ui_command *cmds)
 	  fprintf(x_y_stream, "#xfield: %s\n", src_name);
 	  fprintf(x_y_stream, "#yfield: %s\n", dst_name);
 # endif
+	  g_hash_table_insert(x_y_streams, cmds, x_y_stream);
        }
     }
     seds->histo_stop_time = dgi->time;
@@ -1243,16 +1298,17 @@ int se_xy_stuff(int arg, struct ui_command *cmds)
     dst_bias = dgi->dds->parm[fnd]->parameter_bias;
     ss = (short *)dds->qdat_ptrs[fns];
     tt = (short *)dds->qdat_ptrs[fnd];
+    bad_x = dds->parm[fns]->bad_data;
     bad = dds->parm[fnd]->bad_data;
     zz = ss +nc;
 
     /*
      * do the work!
      */
-    if(strncmp(cmds->uc_text, "xy-listing", 3) == 0) { 
+    if(x_y_stream && strncmp(cmds->uc_text, "xy-listing", 3) == 0) { 
 
        for(; ss < zz; ss++,tt++,bnd++) {
-	  if(*bnd && *ss != bad && *tt != bad) {
+	  if(*bnd && *ss != bad_x && *tt != bad) {
 	     x = DD_UNSCALE((float)(*ss), rcp_scale, srs_bias);
 	     y = DD_UNSCALE((float)(*tt), rcp_yscale, dst_bias);
 	     fprintf(x_y_stream, "%.2f %.2f\n", x, y);

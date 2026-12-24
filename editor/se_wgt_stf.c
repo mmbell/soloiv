@@ -735,7 +735,7 @@ int se_nab_files(const char *dir, struct solo_list_mgmt *slm, char *type, int nt
 
     if(!(dir_ptr = opendir(dir))) {
 	snprintf(mess, sizeof(mess), "Cannot open directory %s\n", dir);
-	solo_message(mess);
+	solo_message("%s", mess);
 	return(0);
     }
     solo_reset_list_entries(slm);
@@ -771,7 +771,7 @@ int se_nab_all_files(char *dir, struct solo_list_mgmt *slm)
 
     if(!(dir_ptr = opendir(dir))) {
 	snprintf(mess, sizeof(mess), "Cannot open directory %s\n", dir);
-	solo_message(mess);
+	solo_message("%s", mess);
 	return(0);
     }
     solo_reset_list_entries(slm);

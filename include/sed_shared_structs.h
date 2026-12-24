@@ -3,6 +3,7 @@
 
 # ifndef SED_SHARED_STRUCTS
 # define SED_SHARED_STRUCTS
+# include <stdint.h>
 /* c------------------------------------------------------------------------ */
 
 struct solo_click_info {
@@ -93,21 +94,23 @@ struct solo_frame_state_files {
 # define   BND_FIX_RADAR_INSIDE 0x0001
 # define  BND_FIX_RADAR_OUTSIDE 0x0002
 
+/* This is also the layout of the boundary files: 32-bit integers, 76 bytes,
+ * as in the original soloii (see se_crack_bdhd). */
 struct boundary_header {
     char name_struct[4];	/* "BDHD" */
-    long sizeof_struct;
-    long time_stamp;
-    long offset_to_origin_struct; /* should be a PISP */
-    long type_of_info;
-    long num_points;
-    long offset_to_first_point;
-    long sizeof_boundary_point;
-    long xy_plane_horizontal;
-    long open_boundary;
-    long version;
+    int32_t sizeof_struct;
+    int32_t time_stamp;
+    int32_t offset_to_origin_struct; /* should be a PISP */
+    int32_t type_of_info;
+    int32_t num_points;
+    int32_t offset_to_first_point;
+    int32_t sizeof_boundary_point;
+    int32_t xy_plane_horizontal;
+    int32_t open_boundary;
+    int32_t version;
     char radar_name[12];
     char user_id[16];
-    long force_inside_outside;
+    int32_t force_inside_outside;
 
 };
 

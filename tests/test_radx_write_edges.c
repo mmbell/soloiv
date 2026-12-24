@@ -20,6 +20,8 @@
  *            another field is edited.
  *   longname A field whose name is 128+ characters is written back under
  *            its full name, not duplicated under a truncated one.
+ *   failray  A ray that could not be put back must stop the save: the file
+ *            stays as it was and the reason is reported.
  *
  * Usage: test_radx_write_edges <case>.  cwd = tests/fixtures.
  */
@@ -161,6 +163,36 @@ static void case_gates(void)
     g_free(dst);
 }
 
+/* ---- failray: a ray that was not taken over stops the save ---------- */
+static void case_failray(void)
+{
+    const char *file = "cfrad.20140703_215739.317_to_20140703_215757.406_KLTX_SUR.nc";
+    gchar *src = fixture(GROUND_CF1), *dst = g_build_filename(g_tmp, file, NULL);
+    gchar *a, *b;
+    gsize la, lb;
+    struct dd_general_info *dgi;
+    int nrays, r, nc;
+
+    g_assert_true(g_file_get_contents(src, &a, &la, NULL));
+    g_assert_true(g_file_set_contents(dst, a, la, NULL));
+    dgi = load(file, 0, &nrays);
+    nc = dgi->dds->celv->number_cells;
+    for (r = 0; r < nrays; r++) {
+        g_assert_cmpint(dd_absorb_ray_info(dgi), >=, 1);
+        if (r == 3) dgi->dds->celv->number_cells = -1;     /* refused */
+        g_assert_cmpint(rio_write_ray(dgi), ==, r == 3 ? 0 : 1);
+        dgi->dds->celv->number_cells = nc;
+    }
+    g_assert_cmpint(rio_write_sweep_end(dgi), <, 0);
+    g_assert_cmpstr(rio_last_write_error(), !=, "");
+    g_assert_true(g_file_get_contents(dst, &b, &lb, NULL));
+    g_assert_true(la == lb && memcmp(a, b, la) == 0);
+    /* the next pass starts afresh */
+    dgi = load(file, 0, &nrays);
+    edit_pass(dgi, nrays, 0, NULL, NULL, 0);
+    g_free(a); g_free(b); g_free(src); g_free(dst);
+}
+
 /* ---- si08: a value the native packing cannot hold survives ---------- */
 static void case_si08(void)
 {
@@ -298,6 +330,8 @@ static void action(GtkWidget *main_window, gpointer user_data)
         case_absent();
     else if (!strcmp(g_case, "longname"))
         case_longname();
+    else if (!strcmp(g_case, "failray"))
+        case_failray();
     else
         g_error("unknown case %s", g_case);
     g_message("[write_edges:%s] ok", g_case);
