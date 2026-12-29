@@ -208,7 +208,7 @@ void solo_color_cells(int frme)
                 "DORADE binary format %d unsupported. %s will display as a constant field!\n",
                 binary_format,
                 dgi->dds->parm[wwptr->parameter_num]->parameter_name);
-        solo_message(msg);
+        solo_message("%s", msg);
     }
     /* The rasterizer runs each ray to the outer edge of the last cell, and
      * the across-scanline gate increment can carry an edge pixel just past

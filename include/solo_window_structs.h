@@ -100,7 +100,8 @@ static inline void XPutPixel(XImage *img, int x, int y, unsigned long pixel) {
 # define PI 3.141592654
 # define SQ(x) ((x)*(x))
 # define TWOPI 6.283185307
-# define DD_SCALE(x,scale,offset) ((x)*(scale)+(offset)+.5)
+# include <math.h>
+# define DD_SCALE(x,scale,offset) (floor((x)*(scale)+(offset)+.5))	/* see dd_defines.h */
 # define DD_UNSCALE(x,rcp_scale,offset) (((x)-(offset))*(rcp_scale))
 
 # define      DD_8_BITS 1

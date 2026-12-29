@@ -54,6 +54,7 @@ struct RioVol {
   std::vector<char> written;            // per vol ray: rio_vol_mark_written
   std::vector<float> scratch;           // rio_vol_ray_field_fl32 output
   bool spent = false;                   // written once: no longer writable
+  bool geomEdited = false;              // rio_vol_put_header moved the gates
 };
 
 /* Copy a std::string into a fixed char buffer, NUL-terminated. */
@@ -196,6 +197,24 @@ void fix_cf2_georef_times(RadxVol &vol)
     RadxGeoref *g = r->getGeoreference();
     if (g) g->setTimeSecs(g->getTimeSecs() + start);
   }
+}
+
+/* Interpulse periods in ms from Radx's PRT and PRT ratio (PRT1 / PRT2).
+ * A period that is not there is 0. */
+void ray_ipps(const RadxRay *r, double *ipp1, double *ipp2)
+{
+  const double prt = r->getPrtSec(), ratio = r->getPrtRatio();
+  *ipp1 = prt > 0 ? prt * 1000.0 : 0.0;
+  *ipp2 = 0.0;
+  if (prt > 0 && ratio > 0 &&
+      (ratio != 1.0 || r->getPrtMode() != Radx::PRT_MODE_FIXED))
+    *ipp2 = prt / ratio * 1000.0;
+}
+
+/* The dgi holds header values as float: does the edited one differ? */
+bool hdr_differs(double in_file, double edited)
+{
+  return static_cast<float>(in_file) != static_cast<float>(edited);
 }
 
 /* Native metadata of field `name`, as captured at open (NULL if new). */
@@ -434,6 +453,7 @@ int rio_vol_radar(RioVolH vh, RioRadar *out)
     }
     out->beam_width_h_deg = v.getRadarBeamWidthDegH();
     out->beam_width_v_deg = v.getRadarBeamWidthDegV();
+    out->agl_km = v.getSensorHtAglM() > 0 ? v.getSensorHtAglM() / 1000.0 : 0.0;
     return 0;
   } catch (...) { return -1; }
 }
@@ -468,6 +488,7 @@ int rio_vol_ray(RioVolH vh, int rayIdx, RioRay *out)
     out->gate_spacing_km = r->getGateSpacingKm();
     out->nyquist_mps     = r->getNyquistMps();
     out->unambig_range_km= r->getUnambigRangeKm();
+    ray_ipps(r, &out->ipp1_ms, &out->ipp2_ms);
     const RadxGeoref *g  = r->getGeoreference();
     if (g) {
       out->has_georef   = 1;
@@ -753,6 +774,136 @@ int rio_vol_remove_ray_field(RioVolH vh, int rayIdx, const char *name)
   } catch (...) { return -1; }
 }
 
+/* Edited header values (see radar_io.h). Correction factors are kept apart
+ * in the file and are not touched: these are the raw, uncorrected values. */
+int rio_vol_put_header(RioVolH vh, int rayIdx, int sweep_idx, int what,
+                       const RioHeader *hdr)
+{
+  if (!vh || !hdr) return -1;
+  try {
+    RioVol *h = static_cast<RioVol *>(vh);
+    if (h->spent) return -1;
+    RadxVol &v = h->vol;
+    const std::vector<RadxRay *> &rays = v.getRays();
+    const std::vector<RadxSweep *> &sweeps = v.getSweeps();
+    if (rayIdx < 0 || rayIdx >= (int)rays.size()) return -1;
+    if (sweep_idx < 0 || sweep_idx >= (int)sweeps.size()) return -1;
+    RadxRay *r = rays[rayIdx];
+    RadxSweep *sw = sweeps[sweep_idx];
+    RadxGeoref *g = r->getGeoreference();
+    const bool dorade = h->fileFormat == RIO_WFMT_DORADE;
+    /* With a georeference on the rays, CfRadial has no other location (the
+     * reader derives the volume's from the first ray); DORADE has both. */
+    const bool vol_loc = !g || dorade || sweep_idx == 0;
+    int lost = 0;
+
+    if ((what & RIO_HDR_NYQUIST) &&
+        hdr_differs(r->getNyquistMps(), hdr->nyquist_mps))
+      r->setNyquistMps(hdr->nyquist_mps);
+    if (what & RIO_HDR_FIXED) {
+      /* on the rays too: Radx rebuilds sweeps from them */
+      if (hdr_differs(r->getFixedAngleDeg(), hdr->fixed_angle))
+        r->setFixedAngleDeg(hdr->fixed_angle);
+      if (hdr_differs(sw->getFixedAngleDeg(), hdr->fixed_angle))
+        sw->setFixedAngleDeg(hdr->fixed_angle);
+    }
+    if (what & RIO_HDR_SCAN_MODE) {
+      const Radx::SweepMode_t m =
+        static_cast<Radx::SweepMode_t>(hdr->sweep_mode);
+      const Radx::PlatformType_t p = v.getPlatformType();
+      if (dorade && (m == Radx::SWEEP_MODE_POINTING ||
+                     p == Radx::PLATFORM_TYPE_AIRCRAFT ||
+                     p == Radx::PLATFORM_TYPE_AIRCRAFT_FORE ||
+                     p == Radx::PLATFORM_TYPE_AIRCRAFT_AFT ||
+                     p == Radx::PLATFORM_TYPE_AIRCRAFT_TAIL)) {
+        /* the writer turns pointing into manual, and always marks these
+         * platforms AIR */
+        lost |= RIO_HDR_SCAN_MODE;
+      } else {
+        r->setSweepMode(m);
+        sw->setSweepMode(m);
+      }
+    }
+    if (what & (RIO_HDR_RANGE0 | RIO_HDR_SPACING)) {
+      double r0 = r->getStartRangeKm(), gs = r->getGateSpacingKm();
+      if ((what & RIO_HDR_RANGE0) && hdr_differs(r0, hdr->start_range_km))
+        r0 = hdr->start_range_km;
+      if ((what & RIO_HDR_SPACING) && hdr_differs(gs, hdr->gate_spacing_km))
+        gs = hdr->gate_spacing_km;
+      if (r0 != r->getStartRangeKm() || gs != r->getGateSpacingKm()) {
+        r->setRangeGeom(r0, gs);
+        h->geomEdited = true;
+      }
+    }
+
+    if (what & RIO_HDR_LAT) {
+      if (g && hdr_differs(g->getLatitude(), hdr->lat_deg))
+        g->setLatitude(hdr->lat_deg);
+      if (vol_loc && hdr_differs(v.getLatitudeDeg(), hdr->lat_deg))
+        v.setLatitudeDeg(hdr->lat_deg);
+    }
+    if (what & RIO_HDR_LON) {
+      if (g && hdr_differs(g->getLongitude(), hdr->lon_deg))
+        g->setLongitude(hdr->lon_deg);
+      if (vol_loc && hdr_differs(v.getLongitudeDeg(), hdr->lon_deg))
+        v.setLongitudeDeg(hdr->lon_deg);
+    }
+    if (what & RIO_HDR_ALT) {
+      if (g && hdr_differs(g->getAltitudeKmMsl(), hdr->alt_km))
+        g->setAltitudeKmMsl(hdr->alt_km);
+      if (vol_loc && hdr_differs(v.getAltitudeKm(), hdr->alt_km))
+        v.setAltitudeKm(hdr->alt_km);
+    }
+    if (what & RIO_HDR_AGL) {
+      if (g) {
+        if (hdr_differs(g->getAltitudeKmAgl(), hdr->agl_km))
+          g->setAltitudeKmAgl(hdr->agl_km);
+      } else if (dorade) {
+        lost |= RIO_HDR_AGL;            /* only in the platform block */
+      } else if (hdr_differs(v.getSensorHtAglM() / 1000.0, hdr->agl_km)) {
+        v.setSensorHtAglM(hdr->agl_km * 1000.0);
+      }
+    }
+    if (what & RIO_HDR_TILT) {
+      if (!g) lost |= RIO_HDR_TILT;
+      else if (hdr_differs(g->getTilt(), hdr->tilt)) g->setTilt(hdr->tilt);
+    }
+    if (what & RIO_HDR_ROTATION) {
+      if (!g) lost |= RIO_HDR_ROTATION;
+      else if (hdr_differs(g->getRotation(), hdr->rotation))
+        g->setRotation(hdr->rotation);
+    }
+    if ((what & RIO_HDR_ELEVATION) &&
+        hdr_differs(r->getElevationDeg(), hdr->el_deg))
+      r->setElevationDeg(hdr->el_deg);
+    if ((what & RIO_HDR_AZIMUTH) &&
+        hdr_differs(r->getAzimuthDeg(), hdr->az_deg))
+      r->setAzimuthDeg(hdr->az_deg);
+
+    if (what & (RIO_HDR_IPP1 | RIO_HDR_IPP2)) {
+      double p1, p2;
+      ray_ipps(r, &p1, &p2);
+      const bool had2 = p2 > 0;
+      if ((what & RIO_HDR_IPP1) && hdr_differs(p1, hdr->ipp1_ms)) {
+        p1 = hdr->ipp1_ms;
+        r->setPrtSec(p1 / 1000.0);
+      }
+      if (what & RIO_HDR_IPP2) {
+        /* DORADE keeps a second period only for a multi-PRT sweep, and the
+         * ratio needs a first one */
+        if ((dorade && r->getPrtMode() == Radx::PRT_MODE_FIXED) || p1 <= 0)
+          lost |= RIO_HDR_IPP2;
+        else
+          p2 = hdr->ipp2_ms;
+      }
+      if (!(lost & RIO_HDR_IPP2) && ((what & RIO_HDR_IPP2) || had2) &&
+          p1 > 0 && p2 > 0 && hdr_differs(r->getPrtRatio(), p1 / p2))
+        r->setPrtRatio(p1 / p2);
+    }
+    return lost;
+  } catch (...) { return -1; }
+}
+
 /* Record that ray `rayIdx` was written by the editor this pass. */
 void rio_vol_mark_written(RioVolH vh, int rayIdx)
 {
@@ -815,6 +966,14 @@ int rio_vol_write_inplace(RioVolH vh, const char *path, int sweep_idx,
     for (size_t i = 0; i < v.getRays().size(); i++)
       v.getRays()[i]->setUtilityFlag(false);
 
+    /* the volume's own range geometry is the rays' predominant one, as the
+     * readers set it */
+    if (h->geomEdited) {
+      double r0, gs;
+      v.getPredomRayGeom(r0, gs);
+      v.setRangeGeom(r0, gs);
+    }
+
     /* 2. repack anything not in its native representation */
     for (RadxRay *ray : v.getRays()) {
       for (RadxField *fld : ray->getFields()) {
@@ -843,6 +1002,12 @@ int rio_vol_write_inplace(RioVolH vh, const char *path, int sweep_idx,
     }
     if (h->ncFormat >= 0)
       f.setNcFormat(static_cast<RadxFile::netcdf_format_t>(h->ncFormat));
+    /* LROSE bug: Cf2RadxFile writes the receiver bandwidth in MHz to a
+     * variable it reads back as Hz, so each save would divide it by 1e6.
+     * (NcfRadxFile converts.) Remove this once the library is fixed;
+     * test_edit_metadata_preserved_cf2 fails then. */
+    if (h->fileFormat == RIO_WFMT_CF2 && v.getRadarReceiverBandwidthMhz() > 0)
+      v.setRadarReceiverBandwidthMhz(v.getRadarReceiverBandwidthMhz() * 1.0e6);
     h->spent = true;
     int rc = f.writeToPath(v, std::string(path));
     if (rc != 0) {

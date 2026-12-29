@@ -789,7 +789,7 @@ void solo_save_window_info (const char *dir, const char *a_comment)
 	   < wwptr->sweep->sizeof_struct)
 	      {
 		  snprintf(mess, sizeof(mess), "Problem writing sweep info %d\n", ww);
-		  solo_message(mess);
+		  solo_message("%s", mess);
 		  return;
 	      }
 	wwptr->lock->sizeof_struct= sizeof(struct solo_plot_lock);
@@ -798,7 +798,7 @@ void solo_save_window_info (const char *dir, const char *a_comment)
 	   < wwptr->lock->sizeof_struct)
 	      {
 		  snprintf(mess, sizeof(mess), "Problem writing lock info %d\n", ww);
-		  solo_message(mess);
+		  solo_message("%s", mess);
 		  return;
 	      }
 	wwptr->parameter->sizeof_struct = sizeof(struct solo_parameter_info);
@@ -807,7 +807,7 @@ void solo_save_window_info (const char *dir, const char *a_comment)
 	   < wwptr->parameter->sizeof_struct)
 	      {
 		  snprintf(mess, sizeof(mess), "Problem writing radar parameter %d\n", ww);
-		  solo_message(mess);
+		  solo_message("%s", mess);
 		  return;
 	      }
 	wwptr->frame_ctr_info->sizeof_struct = sizeof(struct frame_ctr_info);
@@ -816,7 +816,7 @@ void solo_save_window_info (const char *dir, const char *a_comment)
 	   < wwptr->frame_ctr_info->sizeof_struct)
 	      {
 		  snprintf(mess, sizeof(mess), "Problem writing frame_ctr info %d\n", ww);
-		  solo_message(mess);
+		  solo_message("%s", mess);
 		  return;
 	      }
 	wwptr->landmark_info->sizeof_struct = sizeof(struct landmark_info);
@@ -825,7 +825,7 @@ void solo_save_window_info (const char *dir, const char *a_comment)
 	   < wwptr->landmark_info->sizeof_struct)
 	      {
 		  snprintf(mess, sizeof(mess), "Problem writing landmark info %d\n", ww);
-		  solo_message(mess);
+		  solo_message("%s", mess);
 		  return;
 	      }
 	wwptr->examine_info->sizeof_struct = sizeof(struct solo_examine_info);
@@ -834,7 +834,7 @@ void solo_save_window_info (const char *dir, const char *a_comment)
 	   < wwptr->examine_info->sizeof_struct)
 	      {
 		  snprintf(mess, sizeof(mess), "Problem writing solo_examine_info %d\n", ww);
-		  solo_message(mess);
+		  solo_message("%s", mess);
 		  return;
 	      }
 	/* the view struct is messier
@@ -863,7 +863,7 @@ void solo_save_window_info (const char *dir, const char *a_comment)
 	   < sizeof(struct solo_view_info))
 	      {
 		  snprintf(mess, sizeof(mess), "Problem writing view info %d\n", ww);
-		  solo_message(mess);
+		  solo_message("%s", mess);
 		  return;
 	      }
 	if((nn = fwrite(wwptr->radar_location, sizeof(char)
@@ -872,7 +872,7 @@ void solo_save_window_info (const char *dir, const char *a_comment)
 	      {
 		  snprintf(mess, sizeof(mess), "Problem writing radar_location info %d\n",
 			  ww);
-		  solo_message(mess);
+		  solo_message("%s", mess);
 		  return;
 	      }
 	if((nn = fwrite(wwptr->center_of_view, sizeof(char)
@@ -881,7 +881,7 @@ void solo_save_window_info (const char *dir, const char *a_comment)
 	      {
 		  snprintf(mess, sizeof(mess), "Problem writing center_of_view info %d\n",
 			  ww);
-		  solo_message(mess);
+		  solo_message("%s", mess);
 		  return;
 	      }
 	if((nn = fwrite(wwptr->landmark, sizeof(char)
@@ -890,7 +890,7 @@ void solo_save_window_info (const char *dir, const char *a_comment)
 	      {
 		  snprintf(mess, sizeof(mess), "Problem writing landmark info %d\n",
 			  ww);
-		  solo_message(mess);
+		  solo_message("%s", mess);
 		  return;
 	      }
 	/* new soloii features */
@@ -927,7 +927,7 @@ void solo_save_window_info (const char *dir, const char *a_comment)
 	  {
 	     snprintf(mess, sizeof(mess), "Problem writing solo_ssi_extras info %d\n",
 		     ww);
-	     solo_message(mess);
+	     solo_message("%s", mess);
 	     return;
 	  }
      }

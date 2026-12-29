@@ -416,6 +416,47 @@ int dd_absorb_header_info(DGI_PTR dgi)
 }
 /* c------------------------------------------------------------------------ */
 
+static void dd_crack_ray_qdat(char *block, uint32_t gdsos
+			      , struct qparamdata_d *qdat)
+{
+    /* A compressed RDAT block can be shorter than the struct the cracker
+     * reads, and be the last thing in the input buffer.
+     */
+    struct qparamdata_d tmp;
+
+    memset(&tmp, 0, sizeof(tmp));
+    memcpy(&tmp, block, gdsos < sizeof(tmp) ? gdsos : sizeof(tmp));
+    ddin_crack_qdat((char *)&tmp, (void *)qdat, (int)0);
+}
+/* c------------------------------------------------------------------------ */
+
+static void dd_reset_ray_fields(DGI_PTR dgi)
+{
+    /*
+     * Undo for the new ray what the editor did to the fields on the
+     * previous one. A source field that was ignored is there again, and a
+     * field the file does not have (e.g. a new "put-in" field) starts out
+     * as all bad flags, or the gates that no command writes would keep the
+     * previous ray's data.
+     */
+    int pn, ii;
+    DDS_PTR dds=dgi->dds;
+    short *ss;
+
+    for(pn=0; pn < MAX_PARMS; pn++) {
+	if(pn < dgi->source_num_parms) {
+	    dds->field_present[pn] = YES;
+	}
+	else if(dds->field_present[pn] && dds->qdat_ptrs[pn] &&
+		dds->parm[pn]->binary_format == DD_16_BITS) {
+	    ss = (short *)dds->qdat_ptrs[pn];
+	    for(ii=0; ii < dds->celv->number_cells; ii++)
+		  ss[ii] = dds->parm[pn]->bad_data;
+	}
+    }
+}
+/* c------------------------------------------------------------------------ */
+
 int dd_absorb_ray_info(DGI_PTR dgi)
 {
     /*
@@ -464,6 +505,7 @@ int dd_absorb_ray_info(DGI_PTR dgi)
                      difs->altitude_limits->lower, difs->altitude_limits->upper);
             else
                 dgi->clip_gate = dds->celv->number_cells - 1;
+            dd_reset_ray_fields(dgi);
         }
         return nn;
     }
@@ -570,7 +612,7 @@ int dd_absorb_ray_info(DGI_PTR dgi)
 	    ds = dd_datum_size((int)dds->parm[pn]->binary_format);
 
 	   if(gottaSwap) {
-	      ddin_crack_qdat(dgi->in_next_block, dds->qdat[pn], (int)0);
+	      dd_crack_ray_qdat(dgi->in_next_block, gdsos, dds->qdat[pn]);
 	   }
 	   else {
 	      memcpy((char *)dds->qdat[pn], dgi->in_next_block, ncopy);
@@ -746,6 +788,7 @@ int dd_absorb_ray_info(DGI_PTR dgi)
     if(!dgi->time0 ) {	/* first time processed */
 	dgi->time0 = dgi->time;
     }
+    dd_reset_ray_fields(dgi);
 
     return(bc);
 }
@@ -1626,7 +1669,7 @@ int dd_read_ray_for_dynamic_angle_table(DGI_PTR dgi, int rayNum)
         ? sizeof(struct paramdata_d) : dds->parm[pn]->offset_to_data;
       ds = dd_datum_size((int)dds->parm[pn]->binary_format);
       if(gottaSwap) {
-        ddin_crack_qdat(_in_next_block, dds->qdat[pn], (int)0);
+        dd_crack_ray_qdat(_in_next_block, gdsos, dds->qdat[pn]);
       }
       else {
         memcpy((char *)dds->qdat[pn], _in_next_block, ncopy);

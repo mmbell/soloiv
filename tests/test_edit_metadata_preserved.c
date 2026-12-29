@@ -75,7 +75,8 @@ static gboolean same_double(double a, double b, double tol)
 {
     if (isnan(a) || isnan(b))
         return isnan(a) && isnan(b);
-    return fabs(a - b) <= tol * (1.0 + fabs(b));
+    /* relative: some values are tiny (a CfRadial-2 receiver bandwidth) */
+    return fabs(a - b) <= tol * fabs(b);
 }
 
 /* Raw-exact (tol 0) or toleranced comparison. A one-element array equal to

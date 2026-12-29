@@ -18,6 +18,9 @@ static char vcid[] = "$Id$";
 # include <soloiv_core_protos.h>
 # include <dd_math.h>
 # include <glib.h>
+# ifdef SOLOIV_IO_BACKEND_RADX
+# include <radar_io.h>
+# endif
 
 extern GString *gs_complaints;
 
@@ -49,30 +52,115 @@ se_for_each_ray (		/* #for-each-ray# */
 }
 /* c------------------------------------------------------------------------ */
 
+/* the names header-value knows */
+enum { HV_RANGE0, HV_SPACING, HV_NYQUIST, HV_FIXED, HV_SCAN_MODE, HV_IPP1
+	 , HV_IPP2, HV_TILT, HV_ROTATION, HV_ELEVATION, HV_DIDDLE_EL
+	 , HV_CORR_EL, HV_CORR_AZ, HV_CORR_ROT, HV_LAT, HV_LON, HV_ALT
+	 , HV_AGL, HV_MSL_INTO_AGL, HV_COUNT };
+
+static const char *hv_names[HV_COUNT] = {
+    "range-to-first-cell", "cell-spacing", "nyquist-velocity"
+      , "fixed-angle", "scan-mode", "ipp1", "ipp2", "tilt-angle"
+      , "rotation-angle", "elevation-angle", "diddle-elevation"
+      , "corr-elevation", "corr-azimuth", "corr-rot-angle", "latitude"
+      , "longitude", "altitude", "agl-altitude", "msl-into-agl-corr"
+};
+/* c------------------------------------------------------------------------ */
+
+static int se_header_name(const char *name)
+{
+    /* The full name, or else a unique beginning of one, or else a unique
+     * part of one. Returns -1 for an unknown name, -2 for an ambiguous one
+     */
+    const char *aa;
+    int ii, pass, count, hit=-1;
+
+    for(ii=0; ii < HV_COUNT; ii++) {
+	if(strcmp(hv_names[ii], name) == 0)
+	      return(ii);
+    }
+    for(pass=0; pass < 2; pass++) {
+	for(count=ii=0; ii < HV_COUNT; ii++) {
+	    aa = strstr(hv_names[ii], name);
+	    if(aa && (pass > 0 || aa == hv_names[ii])) {
+		hit = ii;
+		count++;
+	    }
+	}
+	if(count)
+	      return(count == 1 ? hit : -2);
+    }
+    return(-1);
+}
+/* c------------------------------------------------------------------------ */
+
+static void se_note_header_edit(struct dd_general_info *dgi, int which)
+{
+    /* tell the writer which value to put in the file */
+# ifdef SOLOIV_IO_BACKEND_RADX
+    static const int what[HV_COUNT] = {
+	RIO_HDR_RANGE0, RIO_HDR_SPACING, RIO_HDR_NYQUIST
+	  , RIO_HDR_FIXED, RIO_HDR_SCAN_MODE, RIO_HDR_IPP1, RIO_HDR_IPP2
+	  , RIO_HDR_TILT, RIO_HDR_ROTATION, RIO_HDR_ELEVATION
+	  , RIO_HDR_ELEVATION, RIO_HDR_ELEVATION, RIO_HDR_AZIMUTH
+	  , RIO_HDR_ROTATION, RIO_HDR_LAT, RIO_HDR_LON, RIO_HDR_ALT
+	  , RIO_HDR_AGL, RIO_HDR_AGL
+    };
+    rio_mark_header_edit(dgi, what[which]);
+# endif
+}
+/* c------------------------------------------------------------------------ */
+
 int 
 se_header_value (	/* #header-value# */
     int arg,
     struct ui_command *cmds
 )	
 {
-    int below;
     struct ui_command *cmdq=cmds+1; /* point to the first argument */
     struct solo_edit_stuff *seds;
     struct dd_general_info *dgi;
     struct dds_structs *dds;
-    char *name, *s_val;
-    float f_val, diff, cdiff, *fptr, *cfptr, rng;
+    char *name, *s_val, extra;
+    float f_val=0, *fptr, *cfptr, r0, spacing;
     double d;
-    int mark, ii, nn, modified=NO;
+    int ii, nn, which;
 
     name = (cmdq++)->uc_text;
     s_val = (cmdq)->uc_text;
-    f_val = (cmdq)->uc_v.us_v_float;
     cmdq++;
 
     seds = return_sed_stuff();
     if(seds->finish_up) {
 	return(1);
+    }
+    if((which = se_header_name(name)) < 0) {
+	g_string_append_printf
+	  (gs_complaints, "header-value: \"%s\" %s\n", name
+	   , which == -2 ? "could be more than one header value"
+	   : "is not a header value");
+	seds->punt = YES;
+	return(-1);
+    }
+    ii = -1;
+    if(which == HV_SCAN_MODE) {	/* a name, or its number in the header */
+	ii = dd_get_scan_mode( s_val );
+	if(ii < 0 && sscanf(s_val, "%d%c", &ii, &extra) != 1)
+	      ii = -1;
+	if(ii >= MAX_MODES)
+	      ii = -1;
+    }
+    else if(sscanf(s_val, "%f", &f_val) == 1 && isfinite(f_val) &&
+	    !((which == HV_SPACING || which == HV_IPP1 || which == HV_IPP2 ||
+	       which == HV_NYQUIST) && f_val <= 0)) {
+	ii = 0;
+    }
+    if(ii < 0) {
+	g_string_append_printf
+	  (gs_complaints, "header-value: \"%s\" is not a valid %s\n"
+	   , s_val, hv_names[which]);
+	seds->punt = YES;
+	return(-1);
     }
     seds->modified = YES;
     dgi = dd_window_dgi(seds->se_frame);
@@ -82,98 +170,105 @@ se_header_value (	/* #header-value# */
       nn = dds->celv->number_cells;
       fptr = dds->celv->dist_cells;
       cfptr = dds->celvc->dist_cells;
+      r0 = fptr[0];
       
-      if(strstr("range-to-first-cell", name)) {
-	diff = f_val - dds->celv->dist_cells[0];
-
-	for(; nn--; fptr++, cfptr++) {
-	  *fptr += diff;
-	  *cfptr = *fptr;
+      switch(which) {
+      case HV_RANGE0:
+	for(ii=0; ii < nn; ii++) {
+	  cfptr[ii] = fptr[ii] = f_val + (fptr[ii] - r0);
 	}
 	dd_set_uniform_cells(dgi->dds);
-      }
-      else if(strstr("cell-spacing", name)) {
-	rng = dds->celv->dist_cells[0];
-	diff = dds->celvc->dist_cells[0] - dds->celv->dist_cells[0];
-
-	for(; nn--; fptr++, cfptr++, rng += f_val) {
-	  *fptr = rng;
-	  *cfptr = *fptr;
+	break;
+      case HV_SPACING:
+	spacing = f_val;
+	for(ii=0; ii < nn; ii++) {
+	  cfptr[ii] = fptr[ii] = r0 + (double)ii * spacing;
 	}
 	dd_set_uniform_cells(dgi->dds);
-      }
-      else if(strstr("nyquist-velocity", name)) {
+	break;
+      case HV_NYQUIST:
 	dds->radd->eff_unamb_vel = f_val;
-      }
-      else if(strstr("fixed-angle", name)) {
+	break;
+      case HV_FIXED:
 	dds->swib->fixed_angle = f_val;
-      }
-      else if(strstr("latitude", name)) {
+	break;
+      case HV_LAT:
 	dds->radd->radar_latitude = f_val;
-      }
-      else if(strstr("longitude", name)) {
+	break;
+      case HV_LON:
 	dds->radd->radar_longitude = f_val;
-      }
-      else if(strstr("altitude", name)) {
+	break;
+      case HV_ALT:
 	dds->radd->radar_altitude = f_val;
-      }
-      else if(strstr("scan-mode", name)) {
-	  ii = dd_get_scan_mode( s_val );
-	  dds->radd->scan_mode = ii;
-      }
-      else if(strstr("ipp1", name)) {
+	break;
+      case HV_SCAN_MODE:
+	dds->radd->scan_mode = ii;
+	break;
+      case HV_IPP1:
 	dds->radd->interpulse_per1 = f_val;
-      }
-      else if(strstr("ipp2", name)) {
+	break;
+      case HV_IPP2:
 	dds->radd->interpulse_per2 = f_val;
+	break;
+      default:
+	break;
       }
     }
 
-    if(strstr("tilt-angle", name)) {
+    switch(which) {
+    case HV_TILT:
        dds->asib->tilt = f_val;
-    }
-    else if(strstr("rotation-angle", name)) {
+       break;
+    case HV_ROTATION:
        dds->asib->rotation_angle = f_val;
-    }
-    else if(strstr("elevation-angle", name)) {
+       break;
+    case HV_ELEVATION:
        dds->ryib->elevation = f_val;
-    }
-    else if(strstr("diddle-elevation", name)) {
+       break;
+    case HV_DIDDLE_EL:
        d = 180. - dds->ryib->elevation;
        dds->ryib->elevation = FMOD360( d );
-    }
-    else if(strstr("corr-elevation", name)) {
+       break;
+    case HV_CORR_EL:
        d = dds->ryib->elevation + f_val;
        dds->ryib->elevation = FMOD360( d );
-    }
-    else if(strstr("corr-azimuth", name)) {
+       break;
+    case HV_CORR_AZ:
        d = dds->ryib->azimuth + f_val;
        dds->ryib->azimuth = FMOD360( d );
-    }
-    else if(strstr("corr-rot-angle", name)) {
+       break;
+    case HV_CORR_ROT:
 	/* this change made after 2.2 released */
+       if(dds->asib->rotation_angle <= -9990.) { /* the file has none */
+	   g_string_append_printf
+	     (gs_complaints, "header-value corr-rot-angle: this sweep has no"
+	      " rotation angle to correct\n");
+	   seds->punt = YES;
+	   return(-1);
+       }
        d = dds->asib->rotation_angle + f_val;
        dds->asib->rotation_angle = FMOD360( d );
-    }
-    else if(strstr("latitude", name)) {
+       break;
+    case HV_LAT:
        dds->asib->latitude = f_val;
-    }
-    else if(strstr("longitude", name)) {
+       break;
+    case HV_LON:
        dds->asib->longitude = f_val;
-    }
-    else if(strstr("altitude", name)) {
+       break;
+    case HV_ALT:
        dds->asib->altitude_msl = f_val;
-    }
-    else if(strstr("agl-altitude", name)) {
+       break;
+    case HV_AGL:
        dds->asib->altitude_agl = f_val;
-    }
-    else if(strstr("msl-into-agl-corr", name)) {
+       break;
+    case HV_MSL_INTO_AGL:
        dds->asib->altitude_agl = dds->asib->altitude_msl
 	 +dds->cfac->pressure_alt_corr +f_val;
+       break;
+    default:
+       break;
     }
-    else {
-       mark = 0;
-    }
+    se_note_header_edit(dgi, which);
 
     return(1);
 }  
@@ -227,6 +322,31 @@ se_remove_field (	/* #ignore-field# */
 }
 /* c------------------------------------------------------------------------ */
 
+static short se_to_field(double val, struct parameter_d *parm)
+{
+    /* pack a physical value; what does not fit in 16 bits becomes bad */
+    double d = DD_SCALE(val, parm->parameter_scale, parm->parameter_bias);
+
+    if(!(d >= -32768. && d <= 32767.))
+	  return(parm->bad_data);
+    return((short)d);
+}
+/* c------------------------------------------------------------------------ */
+
+static short se_copy_gate(short val, struct parameter_d *src
+			  , struct parameter_d *dst)
+{
+    /* one gate of field "src" as packed in field "dst" */
+    if(val == src->bad_data)	/* each field has its own flag */
+	  return(dst->bad_data);
+    if(src->parameter_scale == dst->parameter_scale &&
+       src->parameter_bias == dst->parameter_bias)
+	  return(val);
+    return(se_to_field(((double)val - src->parameter_bias)
+		       / src->parameter_scale, dst));
+}
+/* c------------------------------------------------------------------------ */
+
 int se_cpy_field(int arg, struct ui_command *cmds)	
 {
     /*
@@ -241,17 +361,14 @@ int se_cpy_field(int arg, struct ui_command *cmds)
     struct dd_general_info *dgi;
     char *src_name, *dst_name;
     struct dds_structs *dds;
-    int ii, jj, nn, fn, fns, fnd, size=0, mark, ns, nd, nc, bad, rescale=NO;
-    int fshift, src_bad, dst_bad, inc;
-    char *a=NULL, *b=NULL;
+    struct parameter_d *sparm, *dparm;
+    int ii, nn, fns, fnd, nc, bad;
+    int fshift, inc;
     unsigned short *bnd, *flag;
     short *ss, *tt, *zz;
-    float srs_scale, rcp_scale, srs_bias, dst_scale, dst_bias, x;
 
     src_name = (cmdq++)->uc_text;
     dst_name = (cmdq++)->uc_text;
-    ns = strlen(src_name);
-    nd = strlen(dst_name);
 
     seds = return_sed_stuff();
     if(seds->finish_up) {
@@ -267,18 +384,8 @@ int se_cpy_field(int arg, struct ui_command *cmds)
 	seds->punt = YES;
 	return(ii);
     }
-    if(dgi->dds->parm[fns]->parameter_scale !=
-       dgi->dds->parm[fnd]->parameter_scale ||
-       dgi->dds->parm[fns]->parameter_bias !=
-       dgi->dds->parm[fnd]->parameter_bias)
-      {
-	srs_scale = dgi->dds->parm[fns]->parameter_scale;
-	dst_scale = dgi->dds->parm[fnd]->parameter_scale;
-	srs_bias = dgi->dds->parm[fns]->parameter_bias;
-	dst_bias = dgi->dds->parm[fnd]->parameter_bias;
-	rescale = YES;
-	rcp_scale = 1./srs_scale;
-      }
+    sparm = dds->parm[fns];
+    dparm = dds->parm[fnd];
 # ifdef NEW_ALLOC_SCHEME
     ss = (short *)dds->qdat_ptrs[fns];
     tt = (short *)dds->qdat_ptrs[fnd];
@@ -286,57 +393,31 @@ int se_cpy_field(int arg, struct ui_command *cmds)
     ss = (short *)((char *)dds->rdat[fns] + sizeof(struct paramdata_d));
     tt = (short *)((char *)dds->rdat[fnd] + sizeof(struct paramdata_d));
 # endif
-    bad = dds->parm[fnd]->bad_data;
-    src_bad = dds->parm[fns]->bad_data; /* the source's own flag */
+    bad = dparm->bad_data;
     zz = ss +nc;
 
     /*
      * here's where we finally do the copying
      */
     if(strncmp(cmds->uc_text, "duplicate", 3) == 0) {
-      if(rescale) {
-	for(; ss < zz; ss++,tt++) { /* dont use boundary */
-	  if(*ss == src_bad) {
-	    *tt = bad;
-	  }
-	  else {
-	    x = DD_UNSCALE((float)(*ss), rcp_scale, srs_bias);
-	    *tt = DD_SCALE(x, dst_scale, dst_bias);
-	  }
-	}
-      }
-      else {
-	for(; ss < zz; ss++,tt++) { /* dont use boundary */
-	  *tt = *ss;
-	}
+      for(; ss < zz; ss++,tt++) { /* dont use boundary */
+	*tt = se_copy_gate(*ss, sparm, dparm);
       }
     }
 
     else if(strncmp(cmds->uc_text, "shift-field", 4) == 0) {
 	fshift = seds->gates_of_shift;
+	if(fshift > nc)		/* everything shifted out */
+	      fshift = nc;
+	if(fshift < -nc)
+	      fshift = -nc;
 	
 	ii = fshift > 0 ? nc -1 : 0;
 	inc = fshift > 0 ? -1 : 1;
 	nn = fshift > 0 ? nc - fshift : nc + fshift;
 
-	if(!rescale) {
-	    for( ; nn-- ; ii += inc ) {
-		*( tt + ii ) = *( ss + ii - fshift );
-	    }
-	}
-	else {
-	    for( ; nn-- ; ii += inc ) {
-		if(*( ss + ii - fshift ) == src_bad) {
-		    *( tt + ii ) = bad;
-		}
-		else {
-		    /* (was *ss + ii - fshift: the offset was added to the
-		     * value of the first gate instead of indexing) */
-		    x = DD_UNSCALE((float)( *( ss + ii - fshift ) )
-				   , rcp_scale, srs_bias);
-		    *( tt + ii ) = DD_SCALE(x, dst_scale, dst_bias);
-		}
-	    }
+	for( ; nn-- ; ii += inc ) {
+	    *( tt + ii ) = se_copy_gate(*( ss + ii - fshift ), sparm, dparm);
 	}
 	/* fill in at whichever end
 	 */
@@ -354,41 +435,28 @@ int se_cpy_field(int arg, struct ui_command *cmds)
 	for(; tt < zz; *tt++ = bad); /* just fill with bad flags */
     }
 
-    else if(strncmp(cmds->uc_text, "flagged-copy", 3) == 0) { 
-      /* copy using flags and boundary */
-      seds->bad_flag_mask = flag = seds->bad_flag_mask_array;
+    else {			/* these two use the boundary */
+      /* the masks are only set up to the clip gate, and with no boundary
+       * are only as long as max_gates
+       */
+      if((seds->boundary_exists || nc > seds->max_gates) &&
+	 nc > dgi->clip_gate+1)
+	{ zz = ss + dgi->clip_gate+1; }
+
+      if(strncmp(cmds->uc_text, "flagged-copy", 3) == 0) {
+	/* copy using flags and boundary */
+	seds->bad_flag_mask = flag = seds->bad_flag_mask_array;
       
-      for(; ss < zz; ss++,tt++,bnd++,flag++) {
-# ifdef perhaps
-	if(*bnd && *ss != bad && *flag) {
-# else
-	if(*bnd && *flag) {	/* copies everything including missing data */
-# endif
-	  if(rescale) {
-	    x = DD_UNSCALE((float)(*ss), rcp_scale, srs_bias);
-	    *tt = DD_SCALE(x, dst_scale, dst_bias);
-	  }
-	  else {
-	    *tt = *ss;
+	for(; ss < zz; ss++,tt++,bnd++,flag++) {
+	  if(*bnd && *flag) {	/* copies everything including missing data */
+	    *tt = se_copy_gate(*ss, sparm, dparm);
 	  }
 	}
       }
-    }
-
-    else {			/* copy using boundary */
-      for(; ss < zz; ss++,tt++,bnd++) {
-	if(*bnd) {
-	  if(rescale) {
-	    if(*ss == src_bad) {
-	      *tt = bad;
-	    }
-	    else {
-	      x = DD_UNSCALE((float)(*ss), rcp_scale, srs_bias);
-	      *tt = DD_SCALE(x, dst_scale, dst_bias);
-	    }
-	  }
-	  else {
-	    *tt = *ss;
+      else {			/* copy using boundary */
+	for(; ss < zz; ss++,tt++,bnd++) {
+	  if(*bnd) {
+	    *tt = se_copy_gate(*ss, sparm, dparm);
 	  }
 	}
       }
@@ -399,22 +467,21 @@ int se_cpy_field(int arg, struct ui_command *cmds)
 
 int se_funfold(int arg, struct ui_command *cmds) /* #forced-unfolding# */
 {
-    int below;
     struct ui_command *cmdq=cmds+1; /* point to the first argument */
     struct solo_edit_stuff *seds;
     struct dd_general_info *dgi;
     struct dds_structs *dds;
+    struct parameter_d *parm;
     char *name;
-    float ctr, nyqv, rcp_nyqi;
+    float ctr, nyqv;
+    double val, diff;
 
-    int nc, nd, nchar, bad, thr_bad, fn, fgg, abs_diff;
-    int gg, ii, jj, kk, nn, scaled_ctr, mark, scaled_nyqv, scaled_nyqi, idiff;
-    short *anchor, *ss, *zz, *thr=NULL;
+    int nc, bad, fn;
+    short *ss, *zz;
     unsigned short *bnd;
 
     name = (cmdq++)->uc_text;
     ctr = (cmdq++)->uc_v.us_v_float;
-    nd = strlen(name);
 
     seds = return_sed_stuff();
     if(seds->finish_up) {
@@ -442,9 +509,8 @@ int se_funfold(int arg, struct ui_command *cmds) /* #forced-unfolding# */
     ss = (short *)((char *)dds->rdat[fn] + sizeof(struct paramdata_d));
 # endif
     zz = ss +nc;
-    bad = dds->parm[fn]->bad_data;
-    scaled_ctr = DD_SCALE(ctr, dds->parm[fn]->parameter_scale
-			  , dds->parm[fn]->parameter_bias);
+    parm = dds->parm[fn];
+    bad = parm->bad_data;
     nyqv = seds->nyquist_velocity ? seds->nyquist_velocity
 	  : dds->radd->eff_unamb_vel;
     if(nyqv <=0)
@@ -453,10 +519,6 @@ int se_funfold(int arg, struct ui_command *cmds) /* #forced-unfolding# */
     if(seds->process_ray_count == 1) {
 	printf("Nyquist vel: %.1f\n", nyqv);
     }
-    scaled_nyqv = DD_SCALE(nyqv, dds->parm[fn]->parameter_scale
-			  , dds->parm[fn]->parameter_bias);
-    scaled_nyqi = 2*scaled_nyqv;
-    rcp_nyqi = 1./(float)scaled_nyqi;
 
     /*
      * loop through the data
@@ -466,9 +528,12 @@ int se_funfold(int arg, struct ui_command *cmds) /* #forced-unfolding# */
 	if(!(*bnd) || *ss == bad)
 	      continue;
 
-	if(abs(idiff = scaled_ctr - (*ss)) > scaled_nyqv) {
-	    nn = idiff*rcp_nyqi + (idiff < 0 ? -.5 : .5);
-	    *ss += nn*scaled_nyqi;
+	val = ((double)*ss - parm->parameter_bias)/parm->parameter_scale;
+	diff = ctr - val;
+	/* half a count of slack: the data are only that good */
+	if(fabs(diff) > nyqv + .5/fabs(parm->parameter_scale)) {
+	    val += floor(diff/(2.*nyqv) + .5) * 2.*nyqv;
+	    *ss = se_to_field(val, parm);
 	}
     }
     return(fn);
@@ -543,7 +608,7 @@ int se_threshold_field(int arg, struct ui_command *cmds) /* #threshold# */
     struct dd_general_info *dgi;
     struct dds_structs *dds;
     char *thr_name, *dst_name, *where;
-    float what, what2;
+    float what, what2=0;
 
     int nc, nd, nchar, bad, thr_bad, fn, fgg;
     int gg, ii, jj, kk, nn, scaled_thr1, mark, fthr, scaled_thr2;
@@ -629,7 +694,7 @@ int se_threshold_field(int arg, struct ui_command *cmds) /* #threshold# */
 	    }
 	}
     }
-    else if(strncmp(where, "above", 3) == 0) {
+    else if(strncmp(where, "above", 2) == 0) {
 	for(; ss < zz; ss++,thr++,bnd++) {
 	    if(!(*bnd) || *ss == bad)
 		  continue;
@@ -660,18 +725,14 @@ int se_radial_shear(int arg, struct ui_command *cmds) /* #radial-shear# */
     struct ui_command *cmdq=cmds+1; /* point to the first argument */
     struct solo_edit_stuff *seds;
     struct dd_general_info *dgi;
-    char *add_name, *src_name, *dst_name;
+    char *src_name, *dst_name;
     struct dds_structs *dds;
-    int ii, jj, fn, fns, fnd, size=0, mark, ns, nd, nc, bad;
-    int ndx_ss, ndx_tt, ndx_xx;
-    char *a=NULL, *b=NULL;
+    int ii, gg, fns, fnd, nc, bad, inc, offset;
     unsigned short *bnd;
-    short *dd, *ss, *tt, *zz;
+    short *ss, *tt;
 
     src_name = (cmdq++)->uc_text;
-    ns = strlen(src_name);
     dst_name = (cmdq++)->uc_text;
-    nd = strlen(dst_name);
 
     seds = return_sed_stuff();
     if(seds->finish_up) {
@@ -693,27 +754,32 @@ int se_radial_shear(int arg, struct ui_command *cmds) /* #radial-shear# */
     tt = (short *)((char *)dds->rdat[fnd] + sizeof(struct paramdata_d));
 # endif
 
-    dd = ss +seds->gate_diff_interval;
-    zz = ss +dgi->clip_gate+1;
+    offset = seds->gate_diff_interval;
+    nc = dgi->clip_gate+1;
     bad = dds->parm[fns]->bad_data;
 
     /*
-     * loop through the data
+     * loop through the data: shear = val[i+n] - val[i] in physical units.
+     * Go away from gate i+n in case the field is replaced in place.
      */
+    gg = offset < 0 ? nc-1 : 0;
+    inc = offset < 0 ? -1 : 1;
 
-    for(; dd < zz;) {		/* move inside the next boundary */
-	for(; dd < zz && !(*bnd); dd++,ss++,tt++,bnd++);
-	if(dd == zz) break;
+    for(ii=0; ii < nc; ii++, gg += inc) {
+	if(!bnd[gg])
+	      continue;
 	/*
 	 * see if we can calculate a shear
 	 */
-	if(*dd == bad || *ss == bad) {
-	    *tt = bad;
+	if((offset > 0 && gg >= nc-offset) || (offset < 0 && gg < -offset) ||
+	   ss[gg] == bad || ss[gg+offset] == bad) {
+	    tt[gg] = dds->parm[fnd]->bad_data;
 	}
 	else {
-	    *tt = *dd - *ss;
+	    tt[gg] = se_to_field(((double)ss[gg+offset] - ss[gg])
+				 / dds->parm[fns]->parameter_scale
+				 , dds->parm[fnd]);
 	}
-	dd++; ss++; tt++; bnd++;
     }
     return(fnd);
 }  

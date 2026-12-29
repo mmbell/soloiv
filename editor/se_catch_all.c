@@ -53,8 +53,9 @@ int se_establish_field(struct dd_general_info *dgi, char *src_name, char *dst_na
      */
     struct dds_structs *dds;
     int fn, fnsx, fndx, first_empty;
-    int ncopy;
-    char dname[16];
+    int ncopy, ii;
+    char dname[16], tname[16];
+    short *tt;
 
     dds = dgi->dds;
     /*
@@ -82,10 +83,17 @@ int se_establish_field(struct dd_general_info *dgi, char *src_name, char *dst_na
      */
     first_empty = -1;
     for(fn=0; fn < MAX_PARMS; fn++) {
-	if(!dds->field_present[fn]) {
-	    first_empty = fn;
-	    break;
+	if(dds->field_present[fn])
+	      continue;
+	if(fn < dgi->source_num_parms) {
+	    /* the slot of an ignored source field, which the reader fills
+	     * again on the next ray: only for a field of the same name */
+	    str_terminate(tname, dds->parm[fn]->parameter_name, 8);
+	    if(strcmp(tname, dname) != 0)
+		  continue;
 	}
+	first_empty = fn;
+	break;
     }
     fndx = dd_find_field(dgi, dname);
 
@@ -111,6 +119,10 @@ int se_establish_field(struct dd_general_info *dgi, char *src_name, char *dst_na
 	memcpy(dds->qdat[fn], dds->qdat[fnsx], ncopy);
 	strncpy(dds->qdat[fn]->pdata_name, dname, 8);
 	dd_alloc_data_field(dgi, fndx);
+	/* bad flags until written: a command may not write every gate */
+	tt = (short *)dds->qdat_ptrs[fndx];
+	for(ii=0; ii < dds->celv->number_cells; ii++)
+	      tt[ii] = dds->parm[fndx]->bad_data;
 # else
 	memcpy(dds->rdat[fn], dds->rdat[fnsx], sizeof(struct paramdata_d));
 	strncpy(dds->rdat[fn]->pdata_name, dname, 8);

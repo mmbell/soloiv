@@ -31,7 +31,12 @@
 # define INC_NDX(i,que_size) ( ((i)+1) % (que_size) )
 # define DEC_NDX(i,que_size) ( ((i)+(que_size)-1) % (que_size) )
 
-# define DD_SCALE(x,scale,offset) ((x)*(scale)+(offset)+.5)
+/* Physical value -> stored integer, rounded to the nearest. floor() matters:
+ * the result is converted to an integer, which truncates toward zero, so
+ * without it every negative value came out one count too high (-3.0 at a
+ * scale of 100 gave -299). */
+# include <math.h>
+# define DD_SCALE(x,scale,offset) (floor((x)*(scale)+(offset)+.5))
 
 /* this is slower, but correct for negative numbers */
 # define DD_SCALE2(x,scale,offset) ( (x) >= 0 ? ((x)*(scale)+(offset)+.5) : \

@@ -669,7 +669,7 @@ int tsDisplay(int click_frme, int command)
 		     , wwptrx->sweep->start_time
 		     , wwptrx->sweep->stop_time
 		     );
-	    uii_printf (mess);
+	    uii_printf("%s", mess);
 	
 	    for(; tsLink; tsLink=tsLink->next) {
 		/* for each linked sweep
@@ -827,7 +827,7 @@ void sp_tsYpixel_info(struct ts_linked_frames *tsLink, int top_down)
 	snprintf (mess, sizeof(mess), "tsl->py_count < 0 : %d %.3f %.3f %.3f\n"
 		  , tsl->py_count, dd_altitude(dgi)
 		  , rmin, rloc);
-	uii_printf (mess);
+	uii_printf("%s", mess);
 	tsl->py0 = 0;
 	tsl->py_count = 0;
     }

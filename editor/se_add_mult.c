@@ -29,6 +29,17 @@ extern GString *gs_complaints;
 
 static char mess[256];
 
+/* a value that does not fit the field's 16 bits (or is not a number) is
+ * stored as that field's bad flag rather than wrapping around
+ */
+static short
+se_fit_short (double phys, double scale, double bias, int bad)
+{
+    double d = DD_SCALE(phys, scale, bias);
+
+    return (d >= -32768 && d <= 32767) ? (short)d : (short)bad;
+}
+
 /* c------------------------------------------------------------------------ */
 
 int 
@@ -86,7 +97,11 @@ se_absolute_value ( /* #absolute-value# */
     for(; ss < zz; ss++, bnd++) {
 	if(!(*bnd) || *ss == bad)
 	      continue;
-	*ss = abs((int)(*ss));
+	/* the magnitude of the value, not of the stored number */
+	*ss = se_fit_short(fabs((*ss - dds->parm[fn]->parameter_bias)
+				/ dds->parm[fn]->parameter_scale)
+			   , dds->parm[fn]->parameter_scale
+			   , dds->parm[fn]->parameter_bias, bad);
     }
     return(fn);
 }  
@@ -143,11 +158,16 @@ se_assign_value (		/* #assign-value# */
     ss = (short *)((char *)dds->rdat[fns] + sizeof(struct paramdata_d));
 # endif
     bad = dds->parm[fns]->bad_data;
-    scaled_const = DD_SCALE(f_const
+    scaled_const = se_fit_short(f_const
 		   , dds->parm[fns]->parameter_scale
-		   , dds->parm[fns]->parameter_bias);
+		   , dds->parm[fns]->parameter_bias, bad);
+    /* a plain assign-value fills every cell, but the boundary mask and the
+     * bad-flag mask are only set up through the clip gate
+     */
     zz = ss + nc;
-    zz = ss + dgi->dds->celv->number_cells;
+    if(!strstr(cmds->uc_text, "flag") && bnd == seds->all_ones_array &&
+       dds->celv->number_cells <= seds->max_gates)
+	  zz = ss + dds->celv->number_cells;
 
     /*
      * do it!
@@ -182,7 +202,8 @@ se_add_const (	/* #add-value# */
     char *add_name, *src_name, *dst_name;
     struct dds_structs *dds;
     static int count=0;
-    int ii, jj, fn, fns, fnd, size=0, mark, ns, nd, nc, bad, scaled_const;
+    int ii, jj, fn, fns, fnd, size=0, mark, ns, nd, nc, bad, dst_bad;
+    double srs_scale, srs_bias, dst_scale, dst_bias;
     char *a=NULL, *b=NULL;
     float f_const;
     unsigned short *bnd;
@@ -220,15 +241,19 @@ se_add_const (	/* #add-value# */
     tt = (short *)((char *)dds->rdat[fnd] + sizeof(struct paramdata_d));
 # endif
     bad = dds->parm[fns]->bad_data;
-    scaled_const = DD_SCALE(f_const
-		   , dds->parm[fns]->parameter_scale
-		   , dds->parm[fns]->parameter_bias);
+    dst_bad = dds->parm[fnd]->bad_data;
+    srs_scale = dds->parm[fns]->parameter_scale;
+    srs_bias = dds->parm[fns]->parameter_bias;
+    dst_scale = dds->parm[fnd]->parameter_scale;
+    dst_bias = dds->parm[fnd]->parameter_bias;
     /*
      * here's where we finally do the work
      */
     for(; ss < zz; ss++,tt++,bnd++) {
 	if(*bnd)
-	      *tt = (*ss == bad) ? bad : *ss + scaled_const;
+	      *tt = (*ss == bad) ? dst_bad
+		    : se_fit_short((*ss - srs_bias) / srs_scale + f_const
+				   , dst_scale, dst_bias, dst_bad);
     }
     return(1);
 }  
@@ -249,7 +274,7 @@ int se_add_fields(int arg, struct ui_command *cmds)
     struct dds_structs *dds;
     static int count=0;
     int ii, jj, fn, fna, fns, fnd, size=0, mark, na, ns, nd, nc, bad, add;
-    int rescale=NO, ival;
+    int aa_bad, dst_bad, ival;
     float srs_scale, rcp_scale, srs_bias, dst_scale, dst_bias, x, y, z;
     float aa_scale, aa_rcp_scale, aa_bias;
     double d;
@@ -310,6 +335,8 @@ int se_add_fields(int arg, struct ui_command *cmds)
     tt = (short *)((char *)dds->rdat[fnd] + sizeof(struct paramdata_d));
 # endif
     bad = dds->parm[fns]->bad_data;
+    aa_bad = dds->parm[fn]->bad_data;
+    dst_bad = dds->parm[fnd]->bad_data;
     aa_rcp_scale = 1./dgi->dds->parm[fn]->parameter_scale;
     aa_bias = dgi->dds->parm[fn]->parameter_bias;
     
@@ -318,22 +345,6 @@ int se_add_fields(int arg, struct ui_command *cmds)
     
     dst_scale = dgi->dds->parm[fnd]->parameter_scale;
     dst_bias = dgi->dds->parm[fnd]->parameter_bias;
-
-
-    if(dgi->dds->parm[fn]->parameter_scale !=
-       dgi->dds->parm[fns]->parameter_scale ||
-
-       dgi->dds->parm[fns]->parameter_scale !=
-       dgi->dds->parm[fnd]->parameter_scale ||
-
-       dgi->dds->parm[fn]->parameter_bias !=
-       dgi->dds->parm[fns]->parameter_bias ||
-
-       dgi->dds->parm[fns]->parameter_bias !=
-       dgi->dds->parm[fnd]->parameter_bias)
-      {
-	rescale = YES;
-      }
 
 
     /*
@@ -345,42 +356,23 @@ int se_add_fields(int arg, struct ui_command *cmds)
        */
       for(; ss < zz; aa++,ss++,tt++,bnd++) {
 	if(*bnd) {
-	  if(rescale) {		/* nightmare time! */
-	    if(*aa != bad) {
-	      x = DD_UNSCALE((float)(*aa), aa_rcp_scale, aa_bias);
-	      if(*ss != bad) {
-		y = DD_UNSCALE((float)(*ss), rcp_scale, srs_bias);
-		*tt = DD_SCALE(x+y, dst_scale, dst_bias);
-	      }	/* *ss ok */
-	      else {
-		*tt = DD_SCALE(x, dst_scale, dst_bias);
-	      }	/* ss !ok */
-	    } /* *aa ok */
-	    else if(*ss != bad) {
+	  if(*aa != aa_bad) {
+	    x = DD_UNSCALE((float)(*aa), aa_rcp_scale, aa_bias);
+	    if(*ss != bad) {
 	      y = DD_UNSCALE((float)(*ss), rcp_scale, srs_bias);
-	      *tt = DD_SCALE(y, dst_scale, dst_bias);
+	      *tt = se_fit_short(x+y, dst_scale, dst_bias, dst_bad);
 	    }	/* *ss ok */
 	    else {
-	      *tt = bad;
-	    }
-	  } /* rescale */
-
-	  else {		/* no rescaling necessary */
-	    if(*aa != bad) {
-	      if(*ss != bad) {
-		*tt = *aa + *ss;
-	      }
-	      else {
-		*tt = *aa;
-	      }
-	    } /* *aa ok */
-	    else if(*ss != bad) {
-	      *tt = *ss;
-	    }
-	    else {
-	      *tt = bad;
-	    }
-	  } /* !rescale */
+	      *tt = se_fit_short(x, dst_scale, dst_bias, dst_bad);
+	    }	/* ss !ok */
+	  } /* *aa ok */
+	  else if(*ss != bad) {
+	    y = DD_UNSCALE((float)(*ss), rcp_scale, srs_bias);
+	    *tt = se_fit_short(y, dst_scale, dst_bias, dst_bad);
+	  }	/* *ss ok */
+	  else {
+	    *tt = dst_bad;
+	  }
 	} /* end bnd */
       }	/* end for */
     } /* end add */
@@ -395,26 +387,17 @@ int se_add_fields(int arg, struct ui_command *cmds)
        */
       for(; ss < zz; aa++,ss++,tt++,bnd++) {
 	if(*bnd) {
-	  if(rescale) {		/* nightmare time! */
-	    if(*aa != bad) {
-	      x = DD_UNSCALE((float)(*aa), aa_rcp_scale, aa_bias);
-	      *tt = DD_SCALE(x, dst_scale, dst_bias);
-	    } /* *aa ok */
-	    else if(*ss != bad) {
-	      y = DD_UNSCALE((float)(*ss), rcp_scale, srs_bias);
-	      *tt = DD_SCALE(y, dst_scale, dst_bias);
-	    }	/* *ss ok */
-	    else {
-	      *tt = bad;
-	    }
-	  } /* rescale */
-
-	  else if(*aa != bad) {
-	    *tt = *aa;
-	  }
+	  if(*aa != aa_bad) {
+	    x = DD_UNSCALE((float)(*aa), aa_rcp_scale, aa_bias);
+	    *tt = se_fit_short(x, dst_scale, dst_bias, dst_bad);
+	  } /* *aa ok */
+	  else if(*ss != bad) {
+	    y = DD_UNSCALE((float)(*ss), rcp_scale, srs_bias);
+	    *tt = se_fit_short(y, dst_scale, dst_bias, dst_bad);
+	  }	/* *ss ok */
 	  else {
-	    *tt = *ss;
-	  } /* !rescale */
+	    *tt = dst_bad;
+	  }
 	} /* end bnd */
       }	/* end for */
     } /* end "merge" */
@@ -425,14 +408,14 @@ int se_add_fields(int arg, struct ui_command *cmds)
 	
 	for(; ss < zz; aa++,ss++,tt++,bnd++) {
 	    if(*bnd) {
-		if(*aa != bad && *ss != bad) {
+		if(*aa != aa_bad && *ss != bad) {
 		    x = DD_UNSCALE((float)(*aa), aa_rcp_scale, aa_bias);
 		    y = DD_UNSCALE((float)(*ss), rcp_scale, srs_bias);
 		    d = x * y;
-		    *tt = DD_SCALE(d, dst_scale, dst_bias);
+		    *tt = se_fit_short(d, dst_scale, dst_bias, dst_bad);
 		}
 		else {
-		    *tt = bad;
+		    *tt = dst_bad;
 		}
 	    } /* end bnd */
 	} /* end for */
@@ -444,22 +427,13 @@ int se_add_fields(int arg, struct ui_command *cmds)
        */
       for(; ss < zz; aa++,ss++,tt++,bnd++) {
 	if(*bnd) {
-	  if(rescale) {	
-	    if(*aa != bad && *ss != bad) {
-	      x = DD_UNSCALE((float)(*aa), aa_rcp_scale, aa_bias);
-	      y = DD_UNSCALE((float)(*ss), rcp_scale, srs_bias);
-	      *tt = DD_SCALE(y-x, dst_scale, dst_bias);
-	    }
-	    else {
-	      *tt = bad;
-	    }
-	  } /* rescale */
-
-	  else if(*aa != bad && *ss != bad) {
-	    *tt = *ss - *aa;
-	  } 
+	  if(*aa != aa_bad && *ss != bad) {
+	    x = DD_UNSCALE((float)(*aa), aa_rcp_scale, aa_bias);
+	    y = DD_UNSCALE((float)(*ss), rcp_scale, srs_bias);
+	    *tt = se_fit_short(y-x, dst_scale, dst_bias, dst_bad);
+	  }
 	  else {
-	    *tt = bad;
+	    *tt = dst_bad;
 	  }
 	} /* end bnd */
       }	/* end for */
@@ -480,7 +454,6 @@ int se_mult_const(int arg, struct ui_command *cmds)
     char *add_name, *src_name, *dst_name;
     struct dds_structs *dds;
     int ii, jj, fn, fns, fnd, size=0, mark, ns, nd, nc, bad, dst_bad;
-    int rescale = NO;
     char *a=NULL, *b=NULL;
     float f_const;
     unsigned short *bnd;
@@ -522,15 +495,6 @@ int se_mult_const(int arg, struct ui_command *cmds)
     bad = dds->parm[fns]->bad_data;
     dst_bad = dds->parm[fnd]->bad_data;
 
-    if(dgi->dds->parm[fns]->parameter_scale !=
-       dgi->dds->parm[fnd]->parameter_scale ||
-
-       dgi->dds->parm[fns]->parameter_bias !=
-       dgi->dds->parm[fnd]->parameter_bias)
-      {
-	rescale = YES;
-      }
-
     rcp_scale = 1./dgi->dds->parm[fns]->parameter_scale;
     srs_bias = dgi->dds->parm[fns]->parameter_bias;
     
@@ -555,7 +519,7 @@ int se_mult_const(int arg, struct ui_command *cmds)
 		else {
 		   d = DD_UNSCALE((double)(*ss), rcp_scale, srs_bias);
 		   d = A * pow((double)10.0, (double)(0.1 * d * X));
-		   *tt = DD_SCALE(d, dst_scale, dst_bias);
+		   *tt = se_fit_short(d, dst_scale, dst_bias, dst_bad);
 		}
 	     }
 	  }
@@ -569,30 +533,22 @@ int se_mult_const(int arg, struct ui_command *cmds)
 		else {
 		   d = DD_UNSCALE((double)(*ss), rcp_scale, srs_bias);
 		   d = pow(d, d_const);
-		   *tt = DD_SCALE(d, dst_scale, dst_bias);
+		   *tt = se_fit_short(d, dst_scale, dst_bias, dst_bad);
 		}
 	     }
 	  }
        }
     }
-    else {
-	if( rescale ) {
-	    for(; ss < zz; ss++,tt++,bnd++) {
-		if(*bnd) {
-		    if( *ss == bad ) {
-			*tt = dst_bad;
-			continue;
-		    }
-		    xx = DD_UNSCALE((float)(*ss), rcp_scale, srs_bias);
-		    xx *= f_const;
-		    *tt = DD_SCALE(xx, dst_scale, dst_bias);
+    else {			/* multiply */
+	for(; ss < zz; ss++,tt++,bnd++) {
+	    if(*bnd) {
+		if( *ss == bad ) {
+		    *tt = dst_bad;
+		    continue;
 		}
-	    }
-	}
-	else {
-	    for(; ss < zz; ss++,tt++,bnd++) {
-		if(*bnd)
-		    *tt = (*ss == bad) ? bad : *ss * f_const;
+		xx = DD_UNSCALE((float)(*ss), rcp_scale, srs_bias);
+		xx *= f_const;
+		*tt = se_fit_short(xx, dst_scale, dst_bias, dst_bad);
 	    }
 	}
     }

@@ -111,6 +111,9 @@ void se_cull_setup_input(struct solo_str_mgmt **top_ssm)
  * gs_complaints alone is not shown when the edit succeeds.
  * Returns 0, or -1 if the write failed.
  */
+/* how much of gs_complaints the user has already seen in a popup */
+static gsize complaints_shown = 0;
+
 int se_flush_sweep(int radar_num)
 {
    int rc = dd_flush(radar_num);
@@ -122,6 +125,7 @@ int se_flush_sweep(int radar_num)
 	 , (err && *err) ? err : "write failed");
       g_string_append (gs_complaints, msg);
       sii_message (msg);
+      complaints_shown = gs_complaints->len;
       g_free (msg);
    }
    else {
@@ -630,7 +634,8 @@ struct ui_cmd_mgmt *se_malloc_ucm(void)
   struct ui_cmd_mgmt *ucm;
   struct ui_command *cmds;
   int ii, nn;
-  int llen = 128, max_tokens = 66, token_len = 48;
+  int llen = 128, max_tokens = 66;
+  int token_len = 128;	/* a token can be a directory name */
 
   ucm = (struct ui_cmd_mgmt *)malloc (sizeof(struct ui_cmd_mgmt));
   memset (ucm, 0, sizeof(struct ui_cmd_mgmt));
@@ -982,6 +987,18 @@ int se_process_data(int arg, struct ui_command *cmds, int time_series, int autom
 	     "put it in the for-each-ray box\n", ucm->keyword);
 	  seds->punt = YES;
        }
+       /* The one-time commands run after the list of sweeps to edit has
+	* been made, so these cannot change it. Going ahead would edit, in
+	* place, other data than the command names.
+	*/
+       else if (ucm->cmd_proc == se_dir) {
+	  g_string_append_printf
+	    (gs_complaints, "%s is not used in soloiv: the frame and the "
+	     "start and stop times select the sweeps to edit, and the edit "
+	     "is saved in the original file. Remove this line\n"
+	     , ucm->keyword);
+	  seds->punt = YES;
+       }
     }
     if (seds->punt) {
        sii_message (gs_complaints->str);
@@ -993,7 +1010,8 @@ int se_process_data(int arg, struct ui_command *cmds, int time_series, int autom
      */
     {
        static const char *no_effect[] =
-	 { "min-bad-count", "min-notch-shear", "notch-max", NULL };
+	 { "min-bad-count", "min-notch-shear", "notch-max",
+	   "omit-source-file-info", NULL };
        struct ui_cmd_mgmt *lists[2];
        int counts[2], ll, kk;
        GString *notes = g_string_new ("");
@@ -1018,6 +1036,7 @@ int se_process_data(int arg, struct ui_command *cmds, int time_series, int autom
     }
 
     if(!fer_count) {
+	se_edit_summary();	/* what save-commands writes */
 	se_perform_cmds (seds->first_oto_cmd, seds->num_once_cmds);
 	g_string_append (gs_complaints
 			 , "No for-each-ray commands: settings applied, "
@@ -1051,6 +1070,7 @@ int se_process_data(int arg, struct ui_command *cmds, int time_series, int autom
      * and dump them to a temporary file
      */
     se_edit_summary();
+    complaints_shown = 0;
     /*
      * loop through the stack of radars
      */
@@ -1059,6 +1079,11 @@ int se_process_data(int arg, struct ui_command *cmds, int time_series, int autom
 	 * try to create a list of sweeps for the next radar
 	 */
 	if(!(se_gen_sweep_list()) || seds->punt) {
+	    if(seds->punt && gs_complaints->len > complaints_shown) {
+		/* a command refused to run: say why */
+		sii_message (gs_complaints->str + complaints_shown);
+		complaints_shown = gs_complaints->len;
+	    }
 	    if(!seds->batch_mode) {
 		se_set_sfic_from_frame(seds->popup_frame);
 		se_refresh_sfic_widget(seds->sfic);
@@ -1087,7 +1112,7 @@ int se_really_readin_cmds(void)
     short yy, mon, dd, hh, mm, ss, ms;
     double d;
     DD_TIME dts;
-    char *a, str[256];
+    char *a, str[512];
     struct sed_command_files *scf;
     struct solo_str_mgmt *ssm;
     struct solo_str_mgmt *ssmx;
@@ -1098,7 +1123,7 @@ int se_really_readin_cmds(void)
     scf = se_return_cmd_files_struct();
 
     slash_path(str, scf->directory_text);
-    strcat(str, scf->file_name_text);
+    g_strlcat(str, scf->file_name_text, sizeof(str));
 # ifdef obsolete
     if(*scf->comment_text) {
 	strcat(str, ".");
@@ -1350,7 +1375,7 @@ int se_write_sed_cmds(int arg, struct ui_command *cmds)
      * the data
      */
     int ii, nn, mark;
-    char *a, *b, *c, str[256], radar_name[12];
+    char *a, *b, *c, str[512], radar_name[12];
     DD_TIME dts;
     long tn;
     struct solo_str_mgmt *ssm;
@@ -1372,12 +1397,13 @@ int se_write_sed_cmds(int arg, struct ui_command *cmds)
     }
     slash_path(str, scf->directory_text);
     if(seds->last_radar_stack && strlen(seds->last_radar_stack->at)) {
-	strcpy(radar_name, seds->last_radar_stack->at);
+	g_strlcpy(radar_name, seds->last_radar_stack->at, sizeof(radar_name));
     }
     else if(strlen(sfic->radar_names_text)) {
 	a = dd_whiteout(sfic->radar_names_text);
 	b = dd_delimit(a);
-	for(c=radar_name; a < b; *c++ = *a++)
+	for(c=radar_name; a < b && c < radar_name +sizeof(radar_name) -1
+	    ; *c++ = *a++)
 	    ;
 	*c++ = '\0';
     }
@@ -1390,8 +1416,8 @@ int se_write_sed_cmds(int arg, struct ui_command *cmds)
 
     if(strlen(scf->comment_text)) {
 	se_fix_comment(scf->comment_text);
-	strcat(str, ".");
-	strcat(str, scf->comment_text);
+	g_strlcat(str, ".", sizeof(str));
+	g_strlcat(str, scf->comment_text, sizeof(str));
     }
     se_refresh_sed_files_widget(scf);
 

@@ -65,7 +65,7 @@ int solo_ensure_cell_capacity (WW_PTR wwptr, int ncells)
     wwptr->data_cell_lut = (short *)
 	  realloc(wwptr->data_cell_lut, want * sizeof(*wwptr->data_cell_lut));
     if(!wwptr->data_cell_lut) {
-	uii_printf("Unable to grow data_cell_lut to %d cells for frame: %d\n"
+	uii_printf("Unable to grow data_cell_lut to %d cells for frame: %ld\n"
 		   , want, wwptr->window_num);
 	exit(1);
     }
@@ -74,7 +74,7 @@ int solo_ensure_cell_capacity (WW_PTR wwptr, int ncells)
     wwptr->cell_colors = (unsigned long *)
 	  realloc(wwptr->cell_colors, want * sizeof(*wwptr->cell_colors));
     if(!wwptr->cell_colors) {
-	uii_printf("Unable to grow cell_colors to %d cells for frame: %d\n"
+	uii_printf("Unable to grow cell_colors to %d cells for frame: %ld\n"
 		   , want, wwptr->window_num);
 	exit(1);
     }
@@ -545,7 +545,7 @@ int solo_read_open(struct solo_window_ptrs *wwptr)
 	  close(wwptr->file_id);
     if((wwptr->file_id = open(str, O_RDONLY, 0)) < 0) {
 	snprintf(mess, sizeof(mess), "Unable to open sweep %s\n", str);
-	solo_message(mess);
+	solo_message("%s", mess);
     }
     return(wwptr->file_id);
 }

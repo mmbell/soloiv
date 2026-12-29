@@ -14,8 +14,20 @@ static char vcid[] = "$Id$";
 # include <soloedit_protos.h>
 # include <soloiv_core_protos.h>
 # include <glib.h>
+# include <dd_math.h>
 
 extern GString *gs_complaints;
+
+/* a value that does not fit the field's 16 bits (or is not a number) is
+ * stored as that field's bad flag rather than wrapping around
+ */
+static short
+se_fit_short (double phys, double scale, double bias, int bad)
+{
+    double d = DD_SCALE(phys, scale, bias);
+
+    return (d >= -32768 && d <= 32767) ? (short)d : (short)bad;
+}
 
 /*
  * se_assert_bad_flags
@@ -60,14 +72,15 @@ se_assert_bad_flags (	/* #assert-bad-flags# */
     dds = dgi->dds;
     nc = dgi->clip_gate+1;
     bnd = seds->boundary_mask;
-    flag = seds->bad_flag_mask;
+    seds->bad_flag_mask = flag = seds->bad_flag_mask_array;
     /*
      * find the field
      */
     if((fn = dd_find_field(dgi, dst_name)) < 0) {
 	/* field not found
 	 */
-	uii_printf("Field to be asserted: %s not found\n", dst_name);
+	g_string_append_printf
+	  (gs_complaints, "Field to be asserted: %s not found\n", dst_name);
 	seds->punt = YES;
 	return(-1);
     }
@@ -107,9 +120,10 @@ se_flagged_add (	/* #flagged-add# */
     struct dds_structs *dds;
     char *name, *where;
     float f_const;
+    double scale, bias;
 
     int nc, bad, fn;
-    int gg, ii, jj, kk, nn, scaled_const, mark;
+    int gg, ii, jj, kk, nn, mark;
     short *ss, *zz;
     unsigned short *bnd, *flag;
 
@@ -132,7 +146,8 @@ se_flagged_add (	/* #flagged-add# */
     if((fn = dd_find_field(dgi, name)) < 0) {
 	/* field not found
 	 */
-	uii_printf("Flagged add field: %s not found\n", name);
+	g_string_append_printf
+	  (gs_complaints, "Flagged add field: %s not found\n", name);
 	seds->punt = YES;
 	return(-1);
     }
@@ -142,8 +157,8 @@ se_flagged_add (	/* #flagged-add# */
     ss = (short *)((char *)dds->rdat[fn] + sizeof(struct paramdata_d));
 # endif
     zz = ss +nc;
-    scaled_const = DD_SCALE(f_const, dds->parm[fn]->parameter_scale
-			  , dds->parm[fn]->parameter_bias);
+    scale = dds->parm[fn]->parameter_scale;
+    bias = dds->parm[fn]->parameter_bias;
     bad = dds->parm[fn]->bad_data;
 
     /*
@@ -153,14 +168,16 @@ se_flagged_add (	/* #flagged-add# */
     if(strstr(cmds->uc_text, "d-m")) { /* multiply */
 	for(; ss < zz; ss++,bnd++,flag++) {
 	    if(*bnd && *ss != bad && *flag) {
-		*ss *= f_const;
+		*ss = se_fit_short((*ss - bias) / scale * f_const
+				   , scale, bias, bad);
 	    }
 	}
     }
     else {			/* add */
 	for(; ss < zz; ss++,bnd++,flag++) {
 	    if(*bnd && *ss != bad && *flag) {
-		*ss += scaled_const;
+		*ss = se_fit_short((*ss - bias) / scale + f_const
+				   , scale, bias, bad);
 	    }
 	}
     }
@@ -212,7 +229,8 @@ int se_bad_flags_logic(int arg, struct ui_command *cmds)
     if((fn = dd_find_field(dgi, name)) < 0) {
 	/* thr field not found
 	 */
-	uii_printf("Bad flag logic field: %s not found\n", name);
+	g_string_append_printf
+	  (gs_complaints, "Bad flag logic field: %s not found\n", name);
 	seds->punt = YES;
 	return(-1);
     }
@@ -262,7 +280,7 @@ int se_bad_flags_logic(int arg, struct ui_command *cmds)
 	    }
 	}
     }
-    else if(strncmp(where, "above", 3) == 0) {
+    else if(strncmp(where, "above", 2) == 0) {
 	if(strncmp(cmds->uc_text, "and", 3) == 0) {
 	    for(; thr < zz; thr++,bnd++,flag++) {
 		if(!(*bnd))
@@ -398,7 +416,8 @@ se_copy_bad_flags (	/* #copy-bad-flags# */
     if((fn = dd_find_field(dgi, name)) < 0) {
 	/* thr field not found
 	 */
-	uii_printf("Copy bad flags field: %s not found\n", name);
+	g_string_append_printf
+	  (gs_complaints, "Copy bad flags field: %s not found\n", name);
 	seds->punt = YES;
 	return(-1);
     }
@@ -478,7 +497,8 @@ se_set_bad_flags (	/* #set-bad-flags# */
     if((fn = dd_find_field(dgi, name)) < 0) {
 	/* thr field not found
 	 */
-	uii_printf("Set bad flags field: %s not found\n", name);
+	g_string_append_printf
+	  (gs_complaints, "Set bad flags field: %s not found\n", name);
 	seds->punt = YES;
 	return(-1);
     }
@@ -509,7 +529,7 @@ se_set_bad_flags (	/* #set-bad-flags# */
 	    }
 	}
     }
-    else if(strncmp(where, "above", 3) == 0) {
+    else if(strncmp(where, "above", 2) == 0) {
 	for(; thr < zz; thr++,bnd++,flag++) {
 	    if(!(*bnd) || *thr == bad)
 		  continue;
