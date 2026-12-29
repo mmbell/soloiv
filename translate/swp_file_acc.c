@@ -301,8 +301,8 @@ int dd_absorb_header_info(DGI_PTR dgi)
 	     strncpy( dgi->dds->cfac->correction_des, "CFAC", 4 );
 	     dgi->dds->cfac->correction_des_length = sizeof(*dgi->dds->cfac);
 	     printf ("Absorbing CFAC file\n");
-	     dd_absorb_cfac( aa, radar_name, dgi->dds->cfac);
-	     dgi->ignore_cfacs = YES;
+	     if (dd_absorb_cfac( aa, radar_name, dgi->dds->cfac))
+	       { dgi->ignore_cfacs = YES; }
 	   }
 	   else if ((cfw = ddswp_nab_cfacs (radar_name))) {
 	     /* external cfac files */
@@ -1270,6 +1270,7 @@ struct cfac_wrap *ddswp_nab_cfacs(char *radar_name)
    char *aa, *bb, *cc=0, *ee = 0;
    int kk, mark;
    struct dd_input_sweepfiles_v3 *dis;
+   const int max_sets = sizeof (dis->cfac_wrap)/sizeof (dis->cfac_wrap[0]);
   
    dis = dd_return_sweepfile_structs_v3();
    
@@ -1292,23 +1293,25 @@ struct cfac_wrap *ddswp_nab_cfacs(char *radar_name)
    if (!(aa || bb)) {
      if ((aa=getenv("ELD_CFAC_FILES"))) {
        first_cfac = dd_absorb_cfacs (aa, radar_name);
-       dis->cfac_wrap[dis->num_cfac_sets++] = first_cfac;
-       return (first_cfac);
+       if (first_cfac && dis->num_cfac_sets < max_sets)
+	 { dis->cfac_wrap[dis->num_cfac_sets++] = first_cfac; }
      }
      return (first_cfac);
    }
 
    aa = (aa) ? aa : bb;
 
-   dd_absorb_cfac(aa, radar_name, cfac);
+   if (!dd_absorb_cfac(aa, radar_name, cfac))
+     { return (NULL); }		/* not in the list: keep the file's own */
    cfw = first_cfac = (struct cfac_wrap *)malloc(sizeof(*cfw));
    cfw->ok_frib = NO;
    cfw->next = 0;
    cfw->cfac = (struct correction_d *)malloc( sizeof( *cfac ));
    memcpy( cfw->cfac, cfac, sizeof( *cfac ));
    strcpy (cfw->frib_file_name, "default");
-   strcpy (cfw->radar_name, radar_name);
-   dis->cfac_wrap[dis->num_cfac_sets++] = first_cfac;
+   snprintf (cfw->radar_name, sizeof (cfw->radar_name), "%s", radar_name);
+   if (dis->num_cfac_sets < max_sets)
+     { dis->cfac_wrap[dis->num_cfac_sets++] = first_cfac; }
 
    return (first_cfac);
 }

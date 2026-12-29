@@ -175,14 +175,16 @@ se_header_value (	/* #header-value# */
       switch(which) {
       case HV_RANGE0:
 	for(ii=0; ii < nn; ii++) {
-	  cfptr[ii] = fptr[ii] = f_val + (fptr[ii] - r0);
+	  fptr[ii] = f_val + (fptr[ii] - r0);
+	  cfptr[ii] = fptr[ii] + dds->cfac->range_delay_corr;
 	}
 	dd_set_uniform_cells(dgi->dds);
 	break;
       case HV_SPACING:
 	spacing = f_val;
 	for(ii=0; ii < nn; ii++) {
-	  cfptr[ii] = fptr[ii] = r0 + (double)ii * spacing;
+	  fptr[ii] = r0 + (double)ii * spacing;
+	  cfptr[ii] = fptr[ii] + dds->cfac->range_delay_corr;
 	}
 	dd_set_uniform_cells(dgi->dds);
 	break;

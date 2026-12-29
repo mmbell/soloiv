@@ -42,7 +42,6 @@ static char vcid[] = "$Id$";
  * dd_latlon_relative
  * dd_latlon_shift
  * 
- * dd_link_dev_name
  * dd_longitude
  * dd_malloc_radd
  * dd_nav_rotation_angle
@@ -95,6 +94,7 @@ static char vcid[] = "$Id$";
  * 
  */
 
+#include <stddef.h>		/* offsetof */
 # include <dorade_headers.h>
 # include "input_limits.h"
 # include "input_sweepfiles.h"
@@ -133,97 +133,107 @@ int dd_get_scan_mode(char *mne)
 }
 /* c------------------------------------------------------------------------ */
 
+static int dd_names_radar(const char *radar, const char *name)
+{
+    /* does "name", from a "RADAR > file" list, mean this radar?
+     * Part of the radar's name will do. "radar" holds the 8 characters
+     * we keep; a CfRadial instrument name can be longer.
+     */
+    if(strlen(name) > 8)
+	  return(strncmp(radar, name, 8) == 0);
+    return(strstr(radar, name) != NULL);
+}
+/* c------------------------------------------------------------------------ */
+
+static void dd_read_cfac_file(const char *path, struct correction_d *cfac)
+{
+    static int cfac_print = 0;
+    FILE *stream;
+
+    if (cfac_print++ < 8)
+      { printf("Opening cfac file: %s\n", path); }
+
+    if(!(stream = fopen(path, "r"))) {
+	printf("Unable to open %s\n", path);
+	exit(1);
+    }
+    dd_get_cfac(stream, cfac);
+    fclose(stream);
+}
+/* c------------------------------------------------------------------------ */
+
 struct cfac_wrap *dd_absorb_cfacs(char *list, char *radar_name)
 {
-    char *aa=list;
-    char str[1024], *sptrs[32], *fnptrs[16];
-    FILE *stream;
-    struct cfac_wrap *cfw, *cfw_prev, *first_cfw = 0;
-    struct correction_d *cfac;
-    int ii, nt, nt2;
+    /* "RADAR:sweepfile > cfacfile RADAR:sweepfile > cfacfile ..." */
+    struct cfac_wrap *cfw, *cfw_prev = 0, *first_cfw = 0;
+    char *str, *name, *path, *frib, *save = 0;
     char radar[16];
-    static int cfac_print = 0;
-
 
     str_terminate(radar, radar_name, 8);
-    strcpy(str, list);
-    nt = dd_tokens(str, sptrs);	/* split on whitespace */
+    if(!(str = strdup(list)))
+	  return(NULL);
 
-    for(ii=0; ii < nt; ii += 3) {
-       
-       nt2 = dd_tokenz( sptrs[ii], fnptrs, ":" ); /* split on ":" */
-       
-       if(strstr(radar, fnptrs[0])) {
-	  if(ii+2 < nt) {
-	     
-	     cfw = (struct cfac_wrap *)malloc( sizeof( struct cfac_wrap ));
-	     cfw->next = 0;
-	     cfw->cfac = (struct correction_d *)
-	       malloc( sizeof( *cfac ));
-	     memset (cfw->cfac, 0, sizeof( *cfac ));
-	     strncpy( cfw->cfac->correction_des, "CFAC", 4 );
-	     cfw->cfac->correction_des_length = sizeof(*cfac);
-	     strcpy( cfw->frib_file_name, fnptrs[1] );
-	     strcpy (cfw->radar_name, radar);
+    for(name = strtok_r(str, " \t\n", &save); name
+	  ; name = strtok_r(NULL, " \t\n", &save)) {
+	if(!strtok_r(NULL, " \t\n", &save) ||	/* the ">" */
+	   !(path = strtok_r(NULL, " \t\n", &save)))
+	      break;
+	if((frib = strchr(name, ':')))
+	      *frib++ = '\0';
+	if(!dd_names_radar(radar, name))
+	      continue;
 
-
-	     if( !first_cfw ) {
-		first_cfw = cfw;
-	     }
-	     else {
-		cfw_prev->next = cfw;
-	     }
-	     cfw_prev = cfw;
-
-	     if (cfac_print++ < 8)
-	       { printf("Opening cfac file: %s\n", sptrs[ii+2]); }
-
-	     if((stream = fopen( sptrs[ii+2], "r"))) {
-		dd_get_cfac( stream, cfw->cfac );
-		fclose(stream);
-	     }
-	     else {
-		printf("Unable to open %s\n",sptrs[ii+2] );
-		exit(1);
-	     }
-	  }
-       }
+	cfw = (struct cfac_wrap *)calloc(1, sizeof( struct cfac_wrap ));
+	cfw->cfac = (struct correction_d *)calloc(1, sizeof( *cfw->cfac ));
+	memcpy( cfw->cfac->correction_des, "CFAC", 4 );
+	cfw->cfac->correction_des_length = sizeof(*cfw->cfac);
+	cfw->ok_frib = frib ? YES : NO;
+	snprintf( cfw->frib_file_name, sizeof(cfw->frib_file_name), "%s"
+		 , frib ? frib : "default" );
+	snprintf( cfw->radar_name, sizeof(cfw->radar_name), "%s", radar );
+	if( cfw_prev )
+	      cfw_prev->next = cfw;
+	else
+	      first_cfw = cfw;
+	cfw_prev = cfw;
+	dd_read_cfac_file(path, cfw->cfac);
     }
-
+    free(str);
     return (first_cfw);
 }
 /* c------------------------------------------------------------------------ */
 
-void dd_absorb_cfac(char *list, char *radar_name, struct correction_d *cfac)
+int dd_absorb_cfac(char *list, char *radar_name, struct correction_d *cfac)
 {
-    char *a=list;
-    char str[256];
-    FILE *stream;
-    static int cfac_print = 0;
-
+    /* "RADAR > cfacfile RADAR > cfacfile ...", or CLEAR_CORR for none.
+     * Returns 1 if the list has corrections for this radar, else 0 and
+     * the ones in the radar's own files stand.
+     */
+    char *str, *name, *path, *save = 0;
+    char radar[16];
+    int found = 0;
 
     if(strstr(list, "CLEAR_CORR")) {
 	/* assume cfac descriptors have been set to zero. i.e. do nothing! */
 	printf("Clear Corrections!\n");
-	return;
+	return(1);
     }
+    str_terminate(radar, radar_name, 8);
+    if(!(str = strdup(list)))
+	  return(0);
 
-    if(!(a=dd_link_dev_name(radar_name, list, str))) {
-	return;
+    for(name = strtok_r(str, " \t\n", &save); name && !found
+	  ; name = strtok_r(NULL, " \t\n", &save)) {
+	if(!strtok_r(NULL, " \t\n", &save) ||	/* the ">" */
+	   !(path = strtok_r(NULL, " \t\n", &save)))
+	      break;
+	if(dd_names_radar(radar, name)) {
+	    dd_read_cfac_file(path, cfac);
+	    found = 1;
+	}
     }
-
-    if (cfac_print++ < 8)
-      { printf("Opening cfac file: %s\n", str); }
-
-    if((stream = fopen(str, "r"))) {
-	dd_get_cfac(stream, cfac);
-	fclose(stream);
-    }
-    else {
-	printf("Unable to open %s\n", str);
-	exit(1);
-    }
-    return;
+    free(str);
+    return(found);
 }
 /* c------------------------------------------------------------------------ */
 
@@ -665,80 +675,55 @@ int dd_find_field(struct dd_general_info *dgi, char *name)
 void dd_get_cfac(FILE *stream, struct correction_d *cfac)
 {
     /* routine to absorb an ascii version of the cfac info and
-     * stuff it into the cfac struct
+     * stuff it into the cfac struct: "name = value" lines. Factors the
+     * file leaves out keep the value the caller gave them (zero).
      */
+    static const struct { const char *name; size_t offset; } facs[] = {
+	{ "azimuth_corr", offsetof(struct correction_d, azimuth_corr) },
+	{ "elevation_corr", offsetof(struct correction_d, elevation_corr) },
+	{ "range_delay_corr", offsetof(struct correction_d, range_delay_corr) },
+	{ "longitude_corr", offsetof(struct correction_d, longitude_corr) },
+	{ "latitude_corr", offsetof(struct correction_d, latitude_corr) },
+	{ "pressure_alt_corr"
+	    , offsetof(struct correction_d, pressure_alt_corr) },
+	{ "radar_alt_corr", offsetof(struct correction_d, radar_alt_corr) },
+	{ "ew_gndspd_corr", offsetof(struct correction_d, ew_gndspd_corr) },
+	{ "ns_gndspd_corr", offsetof(struct correction_d, ns_gndspd_corr) },
+	{ "vert_vel_corr", offsetof(struct correction_d, vert_vel_corr) },
+	{ "heading_corr", offsetof(struct correction_d, heading_corr) },
+	{ "roll_corr", offsetof(struct correction_d, roll_corr) },
+	{ "pitch_corr", offsetof(struct correction_d, pitch_corr) },
+	{ "drift_corr", offsetof(struct correction_d, drift_corr) },
+	{ "rot_angle_corr", offsetof(struct correction_d, rot_angle_corr) },
+	{ "tilt_corr", offsetof(struct correction_d, tilt_corr) },
+    };
+    const int nfacs = sizeof(facs)/sizeof(facs[0]);
     static int complaint_count = 0;
-    int nn, nt;
-    char str[256], *aa, *bb;
-    char string_space[256], *strptrs[16];
-    double d;
+    char *line = NULL, *name, *value, *save;
+    size_t cap = 0;
     float f;
+    int ii;
 
-    for(d = 0; (aa = fgets(string_space, 256, stream)); d = 0) { /* next line */
-	if(*aa == '#' || *aa == '!') /* comment */
+    while(getline(&line, &cap, stream) > 0) {
+	if(*line == '#' || *line == '!') /* comment */
 	      continue;
-	strcpy(string_space, aa);
-	if((nt = dd_tokenz(string_space, strptrs, " =\t\n")) < 2) {
+	save = NULL;
+	name = strtok_r(line, " =\t\r\n", &save);
+	value = name ? strtok_r(NULL, " =\t\r\n", &save) : NULL;
+	if(!value)
+	      continue;
+
+	for(ii=0; ii < nfacs && !strstr(name, facs[ii].name); ii++);
+
+	if(ii == nfacs || sscanf(value, "%f", &f) != 1) {
+	    if (complaint_count++ < 8)
+	      { printf("%s = %s\n**** Not a usable correction factor ****\n"
+		       , name, value); }
 	    continue;
 	}
-	if((nn = sscanf(strptrs[1], "%f", &f)) == 1) {
-	    d = f;
-	}
-	bb = strptrs[0];
-
-	if(strstr(bb, "azimuth_corr")) {
-	    cfac->azimuth_corr = d;
-	}
-	else if(strstr(bb, "elevation_corr")) {
-	    cfac->elevation_corr = d;
-	}
-	else if(strstr(bb, "range_delay_corr")) {
-	    cfac->range_delay_corr = d;
-	}
-	else if(strstr(bb, "longitude_corr")) {
-	    cfac->longitude_corr = d;
-	}
-	else if(strstr(bb, "latitude_corr")) {
-	    cfac->latitude_corr = d;
-	}
-	else if(strstr(bb, "pressure_alt_corr")) {
-	    cfac->pressure_alt_corr = d;
-	}
-	else if(strstr(bb, "radar_alt_corr")) {
-	    cfac->radar_alt_corr = d;
-	}
-	else if(strstr(bb, "ew_gndspd_corr")) {
-	    cfac->ew_gndspd_corr = d;
-	}
-	else if(strstr(bb, "ns_gndspd_corr")) {
-	    cfac->ns_gndspd_corr = d;
-	}
-	else if(strstr(bb, "vert_vel_corr")) {
-	    cfac->vert_vel_corr = d;
-	}
-	else if(strstr(bb, "heading_corr")) {
-	    cfac->heading_corr = d;
-	}
-	else if(strstr(bb, "roll_corr")) {
-	    cfac->roll_corr = d;
-	}
-	else if(strstr(bb, "pitch_corr")) {
-	    cfac->pitch_corr = d;
-	}
-	else if(strstr(bb, "drift_corr")) {
-	    cfac->drift_corr = d;
-	}
-	else if(strstr(bb, "rot_angle_corr")) {
-	    cfac->rot_angle_corr = d;
-	}
-	else if(strstr(bb, "tilt_corr")) {
-	    cfac->tilt_corr = d;
-	}
-	else {
-	  if (complaint_count++ < 8)
-	    { printf("%s\n**** Not a usable correction factor ****\n", aa); }
-	}
+	*(float *)((char *)cfac + facs[ii].offset) = f;
     }
+    free(line);
 }
 /* c------------------------------------------------------------------------ */
 
@@ -2415,33 +2400,6 @@ int loop_xy2ll_v3(double *plat, double *plon, double *palt, double *x, double *y
 	 */
     }	
     return num_pts;
-}
-/* c------------------------------------------------------------------------ */
-
-char *dd_link_dev_name(char *radar_name, char *dev_links, char *str)
-{
-    /* this routine is looking for pairs of the form
-     * "TA > /dev/nrst0 TF > /dev/nrst1"
-     * it want to return a pointer the the device name
-     * to be associated with the radar
-     */
-    char *str_ptrs[32], string_space[256];
-    char radar[16];
-    int ii, nt;
-
-    str_terminate(radar, radar_name, 8);
-    strcpy(string_space, dev_links);
-    nt = dd_tokens(string_space, str_ptrs);
-
-    for(ii=0; ii < nt; ii += 3) {
-	if(strstr(radar, str_ptrs[ii])) {
-	    if(ii+2 < nt) {
-		strcpy(str, str_ptrs[ii+2]);
-		return(str);
-	    }
-	}
-    }
-    return(NULL);
 }
 /* c------------------------------------------------------------------------ */
 
