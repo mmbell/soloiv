@@ -515,6 +515,16 @@ int rio_vol_ray(RioVolH vh, int rayIdx, RioRay *out)
   } catch (...) { return -1; }
 }
 
+int rio_vol_ray_ngates(RioVolH vh, int rayIdx)
+{
+  if (!vh) return -1;
+  try {
+    const std::vector<RadxRay *> &rays = static_cast<RioVol *>(vh)->vol.getRays();
+    if (rayIdx < 0 || rayIdx >= (int)rays.size()) return -1;
+    return static_cast<int>(rays[rayIdx]->getNGates());
+  } catch (...) { return -1; }
+}
+
 /* ---- Fields -------------------------------------------------------------- */
 
 int rio_vol_nfields(RioVolH vh)
@@ -677,6 +687,14 @@ int rio_vol_put_ray_field_si16(RioVolH vh, int rayIdx, const char *name,
     const std::vector<RadxRay *> &rays = h->vol.getRays();
     if (rayIdx < 0 || rayIdx >= (int)rays.size()) return -1;
     RadxRay *ray = rays[rayIdx];
+    /* The editor's rays are all as long as the sweep's longest. Data it put
+     * past the end of this one (assign-value, say) makes the ray longer. */
+    int used = ngates;
+    while (used > 0 && q[used - 1] == bad) used--;
+    if ((size_t) used > ray->getNGates()) {
+      ray->setDataLocal();              /* growing needs the ray's own copy */
+      ray->setNGates((size_t) used);
+    }
     const std::string fname(name);
     RadxField *fld = ray->getField(fname);
     const double pscale = parm_scale != 0.0 ? parm_scale : 1.0;
@@ -1024,6 +1042,10 @@ int rio_vol_write_inplace(RioVolH vh, const char *path, int sweep_idx,
           fld->setMissingFl32(nm->missing_fl32);
       }
     }
+
+    /* The CfRadial-1 writer lays rays of different lengths out by the counts
+     * kept on the volume, which are as they were read. */
+    v.setPackingFromRays();
 
     /* 3. write with the format it was read in, to the exact path */
     RadxFile f;

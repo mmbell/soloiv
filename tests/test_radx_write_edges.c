@@ -8,9 +8,14 @@
  * through a dgi the way dd_edd does, and checks the file with the shim
  * reader (rio_vol_open), which sees every gate of every ray.
  *
- *   gates    A ray with more gates than the dgi's number_cells (ray 0 is
- *            shorter, or the sweep has more than MAXCVGATES gates): gates
- *            past number_cells must be left alone, not erased.
+ *   gates    A ray with more gates than the dgi's number_cells (the sweep
+ *            has more than MAXCVGATES gates): gates past number_cells must
+ *            be left alone, not erased.
+ *   ragged   Rays of different lengths (CfRadial-1 n_points files): the dgi
+ *            holds the longest ray, not just as many gates as ray 0; gates
+ *            past a ray's own end are bad; an edit that puts data there is
+ *            saved, and the rays it does not lengthen keep their length.
+ *   ragged_cf2  The same edit on a CfRadial-2 file.
  *   si08     An edited value outside the field's native packing (an SI08
  *            field, +-63.5 at scale 0.5) must survive the write, not
  *            become missing; the rest of the field stays as it was, and
@@ -130,14 +135,13 @@ static void case_gates(void)
     float *before, *after, val = 12.34f;
     int nrays, nb, na, fn, g0 = 0, i, lost = 0;
 
-    /* ray 0 shorter than the rest: the dgi is sized from ray 0 */
-    g_assert_cmpint(rfm_shorten_ray0(src, dst, RFM_CF1, 40), ==, 0);
+    g_assert_cmpint(rfm_copy(src, dst, RFM_CF1), ==, 0);
     before = shim_ray(dst, "DBZ", 1, &nb);
     g_assert_nonnull(before);
     g_assert_cmpint(nb, >, 40);
 
     dgi = load(file, 0, &nrays);
-    g_assert_cmpint(dgi->dds->celv->number_cells, ==, 40);
+    dgi->dds->celv->number_cells = 40;          /* as if clipped there */
     fn = dd_find_field(dgi, "DBZ");
     g_assert_cmpint(fn, >=, 0);
     edit_pass(dgi, nrays, fn, &g0, &val, 1);
@@ -159,6 +163,109 @@ static void case_gates(void)
                 "(number_cells %d, ray has %d gates)", lost, 40, nb);
     g_free(before);
     g_free(after);
+    g_free(src);
+    g_free(dst);
+}
+
+/* ---- ragged: rays of different lengths ----------------------------- */
+static void case_ragged(int fmt)
+{
+    const char *file = fmt == RFM_CF2 ?
+        "cfrad2.20140703_215739.317_to_20140703_215757.406_KLTX_SUR.nc" :
+        "cfrad.20140703_215739.317_to_20140703_215757.406_KLTX_SUR.nc";
+    gchar *src = fixture(GROUND_CF1), *dst = g_build_filename(g_tmp, file, NULL);
+    struct dd_general_info *dgi;
+    struct parameter_d *p;
+    float *b0, *b1, *a, val = 12.34f;
+    int nrays, n0, n1, na, fn, r, i, far;
+    short *q;
+
+    g_assert_cmpint(rfm_shorten_ray0(src, dst, fmt, 40), ==, 0);
+    b0 = shim_ray(dst, "DBZ", 0, &n0);
+    b1 = shim_ray(dst, "DBZ", 1, &n1);
+    g_assert_nonnull(b0);
+    g_assert_nonnull(b1);
+    g_assert_cmpint(n1, >, 60);
+    if (fmt == RFM_CF1) g_assert_cmpint(n0, ==, 40);
+    far = n1 - 5;
+
+    /* reading: the sweep is as long as its longest ray */
+    dgi = load(file, 0, &nrays);
+    g_assert_cmpint(dgi->dds->celv->number_cells, ==, n1);
+    g_assert_cmpint(dgi->dds->celvc->number_cells, ==, n1);
+    g_assert_cmpfloat(dgi->dds->celvc->dist_cells[n1 - 1], >,
+                      dgi->dds->celvc->dist_cells[n1 - 2]);
+    fn = dd_find_field(dgi, "DBZ");
+    g_assert_cmpint(fn, >=, 0);
+    p = dgi->dds->parm[fn];
+    for (r = 0; r < nrays; r++) {
+        const float *b = r == 0 ? b0 : b1;
+        int n = r == 0 ? n0 : n1;
+        g_assert_cmpint(dd_absorb_ray_info(dgi), >=, 1);
+        q = (short *)dgi->dds->qdat_ptrs[fn];
+        for (i = 0; r < 2 && i < n1; i++) {
+            if (i >= n || isnan(b[i]))
+                g_assert_cmpint(q[i], ==, (short)p->bad_data);
+            else
+                g_assert_cmpfloat(fabs((q[i] - p->parameter_bias) /
+                                       p->parameter_scale - b[i]), <, 0.02);
+        }
+        /* editing: one gate past the short ray's end; a gate of ray 1 */
+        if (r == 0) q[45] = (short)lrint(val * p->parameter_scale +
+                                         p->parameter_bias);
+        if (r == 1) q[far] = (short)lrint(val * p->parameter_scale +
+                                          p->parameter_bias);
+        g_assert_cmpint(rio_write_ray(dgi), ==, 1);
+    }
+    g_assert_cmpint(rio_write_sweep_end(dgi), ==, 0);
+    rio_invalidate_read(dgi);
+
+    a = shim_ray(dst, "DBZ", 0, &na);
+    g_assert_nonnull(a);
+    g_assert_cmpint(na, ==, fmt == RFM_CF1 ? 46 : n1);
+    g_assert_cmpfloat(fabsf(a[45] - val), <, 0.006);
+    for (i = 0; i < 40; i++) g_assert_true(same_val(a[i], b0[i]));
+    for (i = 40; i < na; i++) g_assert_true(i == 45 || isnan(a[i]));
+    g_free(a);
+    /* the other fields of the lengthened ray are only padded */
+    a = shim_ray(dst, "VEL", 0, &na);
+    g_assert_nonnull(a);
+    for (i = 40; i < na; i++) g_assert_true(isnan(a[i]));
+    g_free(a);
+    a = shim_ray(dst, "DBZ", 1, &na);
+    g_assert_nonnull(a);
+    g_assert_cmpint(na, ==, n1);
+    for (i = 0; i < n1; i++)
+        g_assert_true(i == far ? fabsf(a[i] - val) < 0.006f
+                               : same_val(a[i], b1[i]));
+    g_free(a);
+
+    /* an edit that adds nothing past the end leaves the length alone */
+    g_assert_cmpint(rfm_shorten_ray0(src, dst, fmt, 40), ==, 0);
+    dgi = load(file, 0, &nrays);
+    i = 0;
+    edit_pass(dgi, nrays, dd_find_field(dgi, "DBZ"), &i, &val, 1);
+    rio_invalidate_read(dgi);
+    a = shim_ray(dst, "DBZ", 0, &na);
+    g_assert_cmpint(na, ==, n0);
+    g_free(a);
+
+    /* dropping the short ray must not shift the data of the ones after it */
+    g_assert_cmpint(rfm_shorten_ray0(src, dst, fmt, 40), ==, 0);
+    dgi = load(file, 0, &nrays);
+    for (r = 0; r < nrays; r++) {
+        g_assert_cmpint(dd_absorb_ray_info(dgi), >=, 1);
+        if (r > 0) g_assert_cmpint(rio_write_ray(dgi), ==, 1);
+    }
+    g_assert_cmpint(rio_write_sweep_end(dgi), ==, 0);
+    rio_invalidate_read(dgi);
+    a = shim_ray(dst, "DBZ", 0, &na);           /* was ray 1 */
+    g_assert_nonnull(a);
+    g_assert_cmpint(na, ==, n1);
+    for (i = 0; i < n1; i++) g_assert_true(same_val(a[i], b1[i]));
+    g_free(a);
+    g_free(b0);
+    g_free(b1);
     g_free(src);
     g_free(dst);
 }
@@ -324,6 +431,10 @@ static void action(GtkWidget *main_window, gpointer user_data)
     (void)user_data;
     if (!strcmp(g_case, "gates"))
         case_gates();
+    else if (!strcmp(g_case, "ragged"))
+        case_ragged(RFM_CF1);
+    else if (!strcmp(g_case, "ragged_cf2"))
+        case_ragged(RFM_CF2);
     else if (!strcmp(g_case, "si08"))
         case_si08();
     else if (!strcmp(g_case, "absent"))
