@@ -5,6 +5,7 @@
 #include <Radx/RadxSweep.hh>
 #include <Radx/RadxRay.hh>
 #include <Radx/RadxField.hh>
+#include <Radx/RadxGeoref.hh>
 
 #include <cstdio>
 #include <functional>
@@ -29,7 +30,8 @@ int rfm_transform(const char *src, const char *dst, int fmt,
     if (!op(vol)) return -1;
     RadxFile out;
     out.setFileFormat(fmt == RFM_CF2 ? RadxFile::FILE_FORMAT_CFRADIAL2
-                                     : RadxFile::FILE_FORMAT_CFRADIAL);
+                      : fmt == RFM_DORADE ? RadxFile::FILE_FORMAT_DORADE
+                                          : RadxFile::FILE_FORMAT_CFRADIAL);
     if (out.writeToPath(vol, dst) != 0) {
       fprintf(stderr, "rfm: write %s: %s\n", dst, out.getErrStr().c_str());
       return -1;
@@ -108,6 +110,24 @@ int rfm_drop_field_in_sweep(const char *src, const char *dst, int fmt,
       if (v.getRays()[i]->removeField(name) == 0) n++;
     }
     return n > 0;
+  });
+}
+
+int rfm_giv_tail(const char *src, const char *dst, int fmt,
+                 const char *instrument)
+{
+  const std::string name(instrument);
+  return rfm_transform(src, dst, fmt, [&](RadxVol &v) {
+    v.setInstrumentName(name);
+    v.clearCfactors();
+    for (RadxRay *r : v.getRays()) {
+      RadxGeoref *g = r->getGeoreference();
+      if (!g) return false;
+      r->clearCfactors();
+      r->setAzimuthDeg(g->getRotation());
+      r->setElevationDeg(g->getTilt());
+    }
+    return true;
   });
 }
 
