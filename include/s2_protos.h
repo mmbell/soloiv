@@ -415,7 +415,7 @@ char *return_dd_open_info(void);
 /* ddb_common.c */
 int dd_get_scan_mode(char *mne);
 struct cfac_wrap *dd_absorb_cfacs(char *list, char *radar_name);
-void dd_absorb_cfac(char *list, char *radar_name, struct correction_d *cfac);
+int dd_absorb_cfac(char *list, char *radar_name, struct correction_d *cfac);
 char *dd_align_structs(char *c, int n);
 double dd_altitude(struct dd_general_info *dgi);
 double dd_altitude_agl(struct dd_general_info *dgi);
@@ -447,7 +447,6 @@ void dd_latlon_relative(struct point_in_space *p0, struct point_in_space *p1);
 int loop_ll2xy_v3(double *plat, double *plon, double *palt, double *x, double *y, double *z, double olat, double olon, double oalt, double R_earth, int num_pts);
 void dd_latlon_shift(struct point_in_space *p0, struct point_in_space *p1);
 int loop_xy2ll_v3(double *plat, double *plon, double *palt, double *x, double *y, double *z, double olat, double olon, double oalt, double R_earth, int num_pts);
-char *dd_link_dev_name(char *radar_name, char *dev_links, char *str);
 double dd_longitude(struct dd_general_info *dgi);
 struct radar_d *dd_malloc_radd(DGI_PTR dgi, char *config_name);
 double dd_nav_rotation_angle(struct dd_general_info *dgi);

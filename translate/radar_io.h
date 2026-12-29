@@ -185,7 +185,7 @@ typedef struct {
   double ipp1_ms, ipp2_ms;     /* interpulse periods, 0 if absent */
 } RioRay;
 
-/* Correction factors, in DORADE CFAC order. */
+/* Correction factors, in DORADE CFAC order and units (range in m). */
 typedef struct {
   double azimuth, elevation, range, longitude, latitude, pressure_alt;
   double altitude, ew_vel, ns_vel, vert_vel, heading, roll, pitch, drift;
@@ -220,6 +220,8 @@ int     rio_vol_ray_field_fl32(RioVolH vh, int rayIdx, int f,
                                float *missing_out);
 /* The ray's correction factors, else the volume's. 1 found, 0 none, -1 err. */
 int     rio_vol_cfac(RioVolH vh, int rayIdx, RioCfac *out);
+/* Replace the correction factors of the whole volume. 0 ok, -1 error. */
+int     rio_vol_put_cfac(RioVolH vh, const RioCfac *in);
 
 /* ---- Read-modify-write (implemented in radx_shim.cc) ---- */
 

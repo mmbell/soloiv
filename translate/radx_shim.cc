@@ -616,6 +616,38 @@ int rio_vol_cfac(RioVolH vh, int rayIdx, RioCfac *out)
   } catch (...) { return -1; }
 }
 
+int rio_vol_put_cfac(RioVolH vh, const RioCfac *in)
+{
+  if (!vh || !in) return -1;
+  try {
+    RioVol *h = static_cast<RioVol *>(vh);
+    if (h->spent) return -1;
+    RadxCfactors cf;
+    cf.setAzimuthCorr(in->azimuth);
+    cf.setElevationCorr(in->elevation);
+    /* RadxCfactors.hh says km, but every Radx reader and writer passes the
+     * file's metres through */
+    cf.setRangeCorr(in->range);
+    cf.setLongitudeCorr(in->longitude);
+    cf.setLatitudeCorr(in->latitude);
+    cf.setPressureAltCorr(in->pressure_alt);
+    cf.setAltitudeCorr(in->altitude);
+    cf.setEwVelCorr(in->ew_vel);
+    cf.setNsVelCorr(in->ns_vel);
+    cf.setVertVelCorr(in->vert_vel);
+    cf.setHeadingCorr(in->heading);
+    cf.setRollCorr(in->roll);
+    cf.setPitchCorr(in->pitch);
+    cf.setDriftCorr(in->drift);
+    cf.setRotationCorr(in->rotation);
+    cf.setTiltCorr(in->tilt);
+    h->vol.setCfactors(cf);
+    for (RadxRay *r : h->vol.getRays())
+      if (r->getCfactors()) r->setCfactors(cf);
+    return 0;
+  } catch (...) { return -1; }
+}
+
 /* ====================================================================== *
  *  Write path: read-modify-write of the volume rio_vol_open read.         *
  *                                                                         *

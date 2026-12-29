@@ -563,8 +563,8 @@ int rio_read_header(struct dd_general_info *dgi)
     if (!cf) cf = getenv("DEFAULT_CFAC_FILE");
     if (cf) {
       printf("Absorbing CFAC file\n");
-      dd_absorb_cfac(cf, dgi->radar_name, dds->cfac);
-      dgi->ignore_cfacs = YES;
+      if (dd_absorb_cfac(cf, dgi->radar_name, dds->cfac))
+        dgi->ignore_cfacs = YES;
     } else if ((cfw = ddswp_nab_cfacs(dgi->radar_name))) {
       for (; cfw; cfw = cfw->next) {
         if (strstr("default", cfw->frib_file_name)) {
@@ -614,8 +614,9 @@ int rio_read_header(struct dd_general_info *dgi)
   }
   memcpy(dds->celvc, dds->celv,
          sizeof(struct cell_d));   /* header only; dist_cells aliased below */
-  for (i = 0; i < ray0.n_gates && i < MAXCVGATES; i++)
-    dds->celvc->dist_cells[i] = dds->celv->dist_cells[i];
+  for (i = 0; i < ray0.n_gates && i < MAXCVGATES; i++)   /* corrected ranges */
+    dds->celvc->dist_cells[i] =
+      dds->celv->dist_cells[i] + dds->cfac->range_delay_corr;
 
   /* Build the range->cell lookup table that dd_cell_num/dd_range_gate (the
    * click readout + clipping) depend on. Without this, a data-cell click
@@ -1035,6 +1036,21 @@ int rio_write_sweep_end(struct dd_general_info *dgi)
   else
     snprintf(path, sizeof(path), "%s", st->path);
 
+  /* Corrections from an external file go into the metadata, as the DORADE
+   * writer has always done. The angles stay the file's own, so the next read
+   * applies them once and new ones can replace them. */
+  if (dgi->ignore_cfacs && !st->failed) {
+    const struct correction_d *c = dgi->dds->cfac;
+    RioCfac rc = {
+      c->azimuth_corr, c->elevation_corr, c->range_delay_corr,
+      c->longitude_corr, c->latitude_corr, c->pressure_alt_corr,
+      c->radar_alt_corr, c->ew_gndspd_corr, c->ns_gndspd_corr,
+      c->vert_vel_corr, c->heading_corr, c->roll_corr, c->pitch_corr,
+      c->drift_corr, c->rot_angle_corr, c->tilt_corr
+    };
+    if (rio_vol_put_cfac(st->vol, &rc) < 0) st->failed = 1;
+  }
+
   /* asked now: writing uses up the vol */
   nsweeps = rio_vol_nsweeps(st->vol);
   if (rio_vol_ray(st->vol, st->sweep_start_ray, &ray) == 0)
@@ -1042,7 +1058,7 @@ int rio_write_sweep_end(struct dd_general_info *dgi)
 
   if (st->failed) {
     snprintf(rio_error, sizeof(rio_error),
-             "%s: an edited ray could not be stored", path);
+             "%s: an edited ray or the corrections could not be stored", path);
     fprintf(stderr, "rio_write_sweep_end: %s\n", rio_error);
     rc = -1;
   } else if (access(path, F_OK) == 0 && access(path, W_OK) != 0) {

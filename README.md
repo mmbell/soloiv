@@ -92,6 +92,23 @@ you do not need to set `DORADE_DIR`. Both DORADE (`swp.*`) and CfRadial
 (`cfrad*.nc`) sweeps in that directory are discovered and listed together;
 edited sweeps are written back in the same format they were read.
 
+### Navigation corrections (cfac files)
+
+To correct airborne data, name a correction file for each radar:
+```
+export CFAC_FILES="N42RF-TM > cfac.fore N42RF-TS > cfac.aft"
+```
+The file holds `name = value` lines (`pitch_corr = 0.42`); factors left out
+are zero. The radar name can be shortened (`TM`), and CfRadial instrument
+names longer than 8 characters are matched on their first 8.
+`CFAC_FILES` is read once per session; `DEFAULT_CFAC_FILES` works the same
+way but is read again for every sweep.
+
+The beam angles and gate ranges are corrected as the data are read. The
+angles in the file are never changed: saving an edit stores the corrections
+in the file's metadata, in place of any that were there. A radar that the
+list does not name uses the corrections stored in its own files.
+
 ## Status
 
 This is an active port from GTK 1.x to GTK4. The application compiles and

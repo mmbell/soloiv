@@ -445,4 +445,15 @@ if(SOLOIV_IO_BACKEND STREQUAL "radx")
         set_tests_properties(test_radx_write_edges_${c} PROPERTIES
             TIMEOUT 60 WORKING_DIRECTORY ${FIXTURES})
     endforeach()
+
+    # Issue #29: correction-factor (cfac) files. The text parser and radar
+    # list, then whole sweeps in every format: angles and ranges corrected on
+    # the fly, corrections (only) stored in the metadata by an edit.
+    soloiv_add_test(test_cfac_parse)
+    soloiv_add_i25_test(test_cfac_files)                        # default: cf1
+    soloiv_add_i25_variant(test_cfac_files cf2 cf2)
+    soloiv_add_i25_variant(test_cfac_files dorade dorade)
+    soloiv_add_i25_variant(test_cfac_files legacy legacy)
+    set_tests_properties(test_cfac_files_legacy PROPERTIES
+        ENVIRONMENT "SOLOIV_DORADE_LEGACY=1")
 endif()
