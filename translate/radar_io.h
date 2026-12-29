@@ -209,6 +209,8 @@ int     rio_vol_nrays(RioVolH vh);
 int     rio_vol_sweep(RioVolH vh, int sw, RioSweep *out);
 int     rio_vol_radar(RioVolH vh, RioRadar *out);
 int     rio_vol_ray(RioVolH vh, int rayIdx, RioRay *out);
+/* Number of gates of ray rayIdx (rays can differ); -1 on error. */
+int     rio_vol_ray_ngates(RioVolH vh, int rayIdx);
 int     rio_vol_nfields(RioVolH vh);
 int     rio_vol_field(RioVolH vh, int f, RioField *out);
 /* Full Radx name of field f (RioField.name may be truncated). */
@@ -226,7 +228,8 @@ int     rio_vol_cfac(RioVolH vh, int rayIdx, RioCfac *out);
  * field keeps its native type/scale; a gate whose original re-quantizes to
  * q[i] keeps its original stored value; gates at or past ngates are left
  * as they are. An edited value the native packing cannot hold re-packs the
- * field as float, vol-wide (returns 2). 0 ok, 1 absent and !create, -1 err.*/
+ * field as float, vol-wide (returns 2). Data past the ray's own end lengthens
+ * the ray (its other fields are padded with missing). 0 ok, 1 absent and !create, -1 err.*/
 int  rio_vol_put_ray_field_si16(RioVolH vh, int rayIdx, const char *name,
                                 const char *units, int ngates,
                                 double parm_scale, double parm_bias,

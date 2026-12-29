@@ -590,6 +590,13 @@ int rio_read_header(struct dd_general_info *dgi)
   }
 
   /* ---- cell vector (range geometry) ---- */
+  /* The rays of a CfRadial-1 sweep can differ in length ("ragged", stored
+   * with n_points): make room for the longest, not just for the first ray's
+   * gates. rio_read_ray marks the gates past a ray's own end bad. */
+  for (i = 1; i < sw.nrays; i++) {
+    int ng = rio_vol_ray_ngates(st->vol, sw.start_ray + i);
+    if (ng > ray0.n_gates) ray0.n_gates = ng;
+  }
   /* Clamp to what dist_cells[] can actually hold. The fill loops below were
    * already bounded by MAXCVGATES, but number_cells was not, so a sweep with
    * more gates than that left the count describing more cells than the array
